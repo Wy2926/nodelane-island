@@ -39,6 +39,8 @@ pub(super) struct Config {
     pub fullscreen_hide: Option<bool>,
     #[serde(default)]
     pub maximized_hide: bool,
+    #[serde(default)]
+    pub screenshot_hide: bool,
     #[serde(default, deserialize_with = "allowlist")]
     pub fullscreen_allowlist: Arc<[String]>,
     #[serde(default, deserialize_with = "allowlist")]

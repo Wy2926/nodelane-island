@@ -185,6 +185,10 @@ impl Runtime {
         self.submit(vec![edit(&[key], default, hide)])
     }
 
+    pub(super) fn screenshot_hide(&self, hide: bool) -> Result<()> {
+        self.submit(vec![edit(&["screenshot_hide"], false, hide)])
+    }
+
     pub(super) fn allow_app(&self, mode: WindowMode, name: &str, enabled: bool) -> Result<()> {
         self.writable()?;
         let key = match mode {

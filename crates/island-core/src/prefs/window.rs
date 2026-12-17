@@ -312,6 +312,7 @@ pub enum Command {
     ExpandOnHover(bool),
     Motion(ReducedMotionPolicy),
     WindowHide(WindowMode, bool),
+    ScreenshotHide(bool),
     AllowApp(WindowMode, String, bool),
     Autostart(bool),
     Hotkey(HotkeyConfig),

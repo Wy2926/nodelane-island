@@ -109,6 +109,7 @@ variants!(
     ExpandOnHover(value),
     Motion(policy),
     WindowHide(mode, value),
+    ScreenshotHide(value),
     Autostart(value),
     Hotkey(config),
     Accessibility,
@@ -176,6 +177,7 @@ record!(
     HidePolicy,
     fullscreen,
     maximized,
+    screenshot,
     fullscreen_allowlist,
     maximized_allowlist
 );

@@ -344,6 +344,14 @@ impl App {
             .map_or_else(|| self.display.point(screen), |d| d.point(screen))
     }
 
+    fn apply_screenshot_hide(&self, hide: bool) {
+        for window in self.surfaces() {
+            if let Err(error) = window.render_window.exclude_from_capture(hide) {
+                tracing::warn!(%error, "screenshot exclusion failed");
+            }
+        }
+    }
+
     fn sample_foreground(&mut self, now: Duration, update: Option<HidePolicy>) {
         let policy = update.as_ref().unwrap_or_else(|| self.stage.hide_policy());
         let (changed, ordinary) = self
@@ -513,6 +521,7 @@ impl App {
                 Message::Input(Input::BeginNavigation) => self.begin_navigation(now)?,
                 Message::Input(Input::HidePolicy(policy, _)) => {
                     if policy != *self.stage.hide_policy() {
+                        self.apply_screenshot_hide(policy.screenshot);
                         self.sample_foreground(now, Some(policy));
                     }
                 }

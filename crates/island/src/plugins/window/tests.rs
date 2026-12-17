@@ -537,6 +537,7 @@ fn exercise(controls: Arc<tray::Tray>, dir: PathBuf) -> Result<()> {
     window.dispatch(Command::Motion(ReducedMotionPolicy::Reduced))?;
     window.dispatch(Command::WindowHide(WindowMode::Fullscreen, false))?;
     window.dispatch(Command::WindowHide(WindowMode::Maximized, true))?;
+    window.dispatch(Command::ScreenshotHide(true))?;
     let app = |mode, name: &str, enabled| Command::AllowApp(mode, name.into(), enabled);
     assert!(
         window
@@ -569,6 +570,7 @@ fn exercise(controls: Arc<tray::Tray>, dir: PathBuf) -> Result<()> {
             && s.environment.auto_hide_dock
             && !s.environment.hide_policy.fullscreen
             && s.environment.hide_policy.maximized
+            && s.environment.hide_policy.screenshot
             && *s.environment.hide_policy.maximized_allowlist == ["browser.exe"]
             && *s.environment.hide_policy.fullscreen_allowlist == ["editor.exe"]
     });
@@ -580,6 +582,7 @@ fn exercise(controls: Arc<tray::Tray>, dir: PathBuf) -> Result<()> {
     assert_eq!(saved.dock_position, DockPosition::BottomRight);
     assert!(saved.expand_on_hover);
     assert!(saved.auto_hide_dock);
+    assert!(saved.hide_policy.screenshot);
     assert_eq!(&*saved.hide_policy.maximized_allowlist, &["browser.exe"]);
     assert_eq!(&*saved.hide_policy.fullscreen_allowlist, &["editor.exe"]);
     let dragged = DockPosition::Custom {

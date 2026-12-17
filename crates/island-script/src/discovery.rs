@@ -294,6 +294,7 @@ pub(crate) fn discover_watching(
         hide_policy: HidePolicy {
             fullscreen: config.fullscreen_hide.unwrap_or(true),
             maximized: config.maximized_hide,
+            screenshot: config.screenshot_hide,
             fullscreen_allowlist: config.fullscreen_allowlist,
             maximized_allowlist: config.maximized_allowlist,
         },

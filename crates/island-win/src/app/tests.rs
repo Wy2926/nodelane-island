@@ -1740,3 +1740,19 @@ fn advancing_a_collapse_deadline_synchronizes_the_expanded_hook() -> Result<(), 
     );
     Ok(())
 }
+
+#[test]
+fn screenshot_hide_excludes_and_restores_the_render_window() -> Result<(), Error> {
+    let _desktop = init_desktop()?;
+    let app = App::new(true)?;
+    let mut affinity = 0;
+    app.apply_screenshot_hide(true);
+    // SAFETY: Query the display affinity of this test's own render window.
+    unsafe { GetWindowDisplayAffinity(app.render_window.0, &mut affinity)? };
+    assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+    app.apply_screenshot_hide(false);
+    // SAFETY: Query the same window after restoring capture participation.
+    unsafe { GetWindowDisplayAffinity(app.render_window.0, &mut affinity)? };
+    assert_eq!(affinity, WDA_NONE.0);
+    Ok(())
+}

@@ -396,11 +396,11 @@ fn window_allowlists_normalize_executable_names_per_mode() {
     let f = Fixture::new();
     fs::write(
         f.dir.join("config.toml"),
-        "maximized_hide = true\nmaximized_allowlist = ['Editor.EXE', 'editor.exe', 'My App.exe']\nfullscreen_allowlist = ['播放器.exe']",
+        "maximized_hide = true\nscreenshot_hide = true\nmaximized_allowlist = ['Editor.EXE', 'editor.exe', 'My App.exe']\nfullscreen_allowlist = ['播放器.exe']",
     )
     .unwrap();
     let policy = discover(&f.dir).unwrap().hide_policy;
-    assert!(policy.fullscreen && policy.maximized);
+    assert!(policy.fullscreen && policy.maximized && policy.screenshot);
     assert_eq!(&*policy.maximized_allowlist, &["editor.exe", "my app.exe"]);
     assert_eq!(&*policy.fullscreen_allowlist, &["播放器.exe"]);
 }
@@ -426,6 +426,7 @@ fn malformed_global_configuration_reports_its_path() {
         "reduced_motion = 'auto'",
         "fullscreen_hide = 'false'",
         "maximized_hide = 1",
+        "screenshot_hide = 'true'",
         "fullscreen_allowlist = ['*.exe']",
         "maximized_allowlist = ['C:\\Apps\\test.exe']",
         "maximized_allowlist = ['']",

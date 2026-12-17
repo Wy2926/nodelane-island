@@ -309,6 +309,7 @@ pub fn apply(s: &mut Snapshot, command: &Command) {
         Command::WindowHide(WindowMode::Fullscreen, enabled) => {
             s.environment.hide_policy.fullscreen = *enabled
         }
+        Command::ScreenshotHide(enabled) => s.environment.hide_policy.screenshot = *enabled,
         Command::AllowApp(mode, name, enabled) => {
             let apps = match mode {
                 WindowMode::Fullscreen => &mut s.environment.hide_policy.fullscreen_allowlist,

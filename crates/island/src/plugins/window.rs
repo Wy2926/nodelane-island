@@ -279,6 +279,7 @@ impl Window {
             Command::ExpandOnHover(enabled) => runtime.expand_on_hover(enabled)?,
             Command::Motion(policy) => runtime.motion(policy)?,
             Command::WindowHide(mode, hide) => runtime.window_hide(mode, hide)?,
+            Command::ScreenshotHide(hide) => runtime.screenshot_hide(hide)?,
             Command::AllowApp(mode, name, enabled) => runtime.allow_app(mode, &name, enabled)?,
             Command::Autostart(enabled) => {
                 runtime.writable()?;

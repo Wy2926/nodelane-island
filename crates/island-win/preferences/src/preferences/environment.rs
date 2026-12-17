@@ -663,6 +663,13 @@ impl Panel {
             .child(divider(c))
             .child(self.window_hide(WindowMode::Maximized, cx))
             .child(divider(c))
+            .child(switch(
+                "截图中隐藏 NodeLane Island",
+                Some("开启后，截图和录屏中不显示岛。"),
+                env.hide_policy.screenshot,
+                Command::ScreenshotHide,
+            ))
+            .child(divider(c))
             .child(setting(
                 c,
                 "降低动态效果",

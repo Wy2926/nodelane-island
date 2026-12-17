@@ -18,6 +18,7 @@ impl App {
         // SAFETY: The anchor is a physical point sampled on this PMv2 thread.
         let target = unsafe { MonitorFromPoint(origin, MONITOR_DEFAULTTONULL) };
         let mut window = Self::on_monitor(self.testing(), target, self.scale)?;
+        window.apply_screenshot_hide(self.stage.hide_policy().screenshot);
         if let Some(renderer) = &self.renderer {
             match renderer.sibling(
                 window.render_window.0,

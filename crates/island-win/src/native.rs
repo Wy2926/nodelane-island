@@ -244,6 +244,16 @@ impl Window {
         }
     }
 
+    pub fn exclude_from_capture(&self, excluded: bool) -> Result<()> {
+        let affinity = if excluded {
+            WDA_EXCLUDEFROMCAPTURE
+        } else {
+            WDA_NONE
+        };
+        // SAFETY: 只设置本线程持有的顶层窗口的显示亲和性。
+        unsafe { SetWindowDisplayAffinity(self.0, affinity) }
+    }
+
     pub fn position(&self, r: RECT) -> Result<()> {
         // SAFETY: All coordinates are physical screen pixels for this PMv2 thread.
         unsafe {

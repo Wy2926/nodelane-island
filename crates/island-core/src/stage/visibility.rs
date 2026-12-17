@@ -10,6 +10,8 @@ pub enum WindowMode {
 pub struct HidePolicy {
     pub fullscreen: bool,
     pub maximized: bool,
+    /// 开启后将岛的窗口排除在截图与屏幕捕获之外。
+    pub screenshot: bool,
     pub fullscreen_allowlist: Arc<[String]>,
     pub maximized_allowlist: Arc<[String]>,
 }
@@ -19,6 +21,7 @@ impl Default for HidePolicy {
         Self {
             fullscreen: true,
             maximized: false,
+            screenshot: false,
             fullscreen_allowlist: Arc::default(),
             maximized_allowlist: Arc::default(),
         }
