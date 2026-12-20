@@ -1,0 +1,18 @@
+[package]
+name = "island-linux"
+description = "Experimental X11 shell for NodeLane Island"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "island-linux"
+path = "src/main.rs"
+
+[dependencies]
+fontdue = "0.9"
+island-core = { path = "../island-core" }
+libc = "0.2"
+x11rb = { version = "0.14", features = ["shape"] }
