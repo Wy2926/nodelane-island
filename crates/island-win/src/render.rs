@@ -277,7 +277,7 @@ impl Renderer {
                 composition,
                 factory,
                 pipeline,
-                backdrop: Backdrop::new(backdrop_device),
+                backdrop: Backdrop::new(backdrop_device, hwnd),
                 layouts,
                 scale,
                 #[cfg(any(test, debug_assertions, feature = "dev-tools"))]
@@ -346,6 +346,11 @@ impl Renderer {
             return false;
         }
         self.backdrop.poll(&self.pipeline.context, Instant::now())
+    }
+
+    /// 仅同步「截图中隐藏」开关；桌面采样线程抓取时会临时排除自身并立即恢复。
+    pub fn set_capture_hidden(&self, hide: bool) {
+        self.backdrop.set_capture_hidden(hide);
     }
 
     #[cfg(test)]

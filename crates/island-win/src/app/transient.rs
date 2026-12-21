@@ -148,7 +148,9 @@ impl App {
         if self.transient_hidden(window.display.rect) {
             return Err(Error::Check("transient monitor hidden"));
         }
-        window.apply_screenshot_hide(self.stage.hide_policy().screenshot);
+        let hide = self.stage.hide_policy().screenshot;
+        window.apply_screenshot_hide(hide);
+        window.capture_excluded = hide;
         if let Some(renderer) = &self.renderer {
             window.renderer = Some(renderer.sibling(
                 window.render_window.0,
@@ -157,6 +159,9 @@ impl App {
             )?);
         } else {
             window.create_renderer()?;
+        }
+        if let Some(renderer) = &window.renderer {
+            renderer.set_capture_hidden(hide);
         }
         // 在隐藏窗口完成试绘和空命中区校验。准备失败时原窗口和输入钩子仍然有效。
         window

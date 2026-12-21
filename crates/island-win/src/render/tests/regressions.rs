@@ -1657,6 +1657,28 @@ fn live_desktop_capture_feeds_material() -> Result<()> {
         pixel[3], 255,
         "captured backdrop should make the material opaque"
     );
+    let affinity = |window| -> Result<u32> {
+        let mut value = 0;
+        // SAFETY: 窗口由当前测试线程持有。
+        unsafe {
+            windows::Win32::UI::WindowsAndMessaging::GetWindowDisplayAffinity(window, &mut value)?;
+        }
+        Ok(value)
+    };
+    assert_eq!(
+        affinity(d.window.0)?,
+        windows::Win32::UI::WindowsAndMessaging::WDA_NONE.0
+    );
+    d.gpu.set_capture_hidden(true);
+    assert_eq!(
+        affinity(d.window.0)?,
+        windows::Win32::UI::WindowsAndMessaging::WDA_EXCLUDEFROMCAPTURE.0
+    );
+    d.gpu.set_capture_hidden(false);
+    assert_eq!(
+        affinity(d.window.0)?,
+        windows::Win32::UI::WindowsAndMessaging::WDA_NONE.0
+    );
     d.input(Input::VisualMaterial(VisualMaterial::Glass));
     let glass = d.capture(None)?;
     assert_eq!(

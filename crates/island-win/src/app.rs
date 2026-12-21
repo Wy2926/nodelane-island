@@ -40,7 +40,11 @@ use windows::{
             SystemServices::{MK_LBUTTON, MK_MBUTTON, MK_RBUTTON, MK_XBUTTON1, MK_XBUTTON2},
             Threading::INFINITE,
         },
-        UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+        UI::{
+            Controls::WM_MOUSELEAVE,
+            Input::KeyboardAndMouse::*,
+            WindowsAndMessaging::{GetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, *},
+        },
     },
     core::w,
 };
@@ -390,20 +394,21 @@ impl App {
 
     fn apply_screenshot_hide(&self, hide: bool) {
         // 正文编辑框是输入窗的子窗口。Windows 只能在顶层窗口设置捕获限制，两个窗口须同步切换。
-        for window in self
-            .surfaces()
-            .flat_map(|w| [&w.render_window, &w.input_window])
-        {
-            if let Err(error) = window.exclude_from_capture(hide) {
+        for w in self.surfaces() {
+            if let Some(renderer) = &w.renderer {
+                renderer.set_capture_hidden(hide);
+            } else if let Err(error) = w.render_window.exclude_from_capture(hide) {
+                tracing::warn!(%error, "screenshot exclusion failed");
+            }
+            if let Err(error) = w.input_window.exclude_from_capture(hide) {
                 tracing::warn!(%error, "screenshot exclusion failed");
             }
         }
     }
 
-    /// 半透明材质采样桌面时必须先把渲染窗排除在捕获之外，避免把岛自身采进背景。
+    /// 截图/录屏中是否隐藏岛只由「截图中隐藏 NodeLane Island」开关决定；材质抓取时临时排除自身。
     fn sync_capture_exclusion(&mut self) {
-        let hide =
-            self.stage.hide_policy().screenshot || self.stage.material() != VisualMaterial::Solid;
+        let hide = self.stage.hide_policy().screenshot;
         if hide != self.capture_excluded {
             self.apply_screenshot_hide(hide);
             self.capture_excluded = hide;
@@ -696,10 +701,8 @@ impl App {
                 Message::Input(Input::BeginNavigation) => self.begin_navigation(now)?,
                 Message::Input(Input::HidePolicy(policy, _)) => {
                     if policy != *self.stage.hide_policy() {
-                        let hide =
-                            policy.screenshot || self.stage.material() != VisualMaterial::Solid;
-                        self.apply_screenshot_hide(hide);
-                        self.capture_excluded = hide;
+                        self.apply_screenshot_hide(policy.screenshot);
+                        self.capture_excluded = policy.screenshot;
                         self.sample_foreground(now, Some(policy));
                     }
                 }
@@ -1664,13 +1667,24 @@ impl App {
     }
 
     fn create_renderer(&mut self) -> Result<(), Error> {
-        self.renderer = Some(Renderer::new(
+        let renderer = Renderer::new(
             self.render_window.0,
             self.display.scale,
             self.layouts.clone(),
             #[cfg(any(test, debug_assertions, feature = "dev-tools"))]
             self.test,
-        )?);
+        )?;
+        // 渲染器创建前可能已由截图开关直接设置过窗口亲和性，先对齐后台采样的持久排除状态。
+        let mut affinity = 0u32;
+        // SAFETY: 只查询本线程持有的渲染窗口当前捕获排除值。
+        let hidden = self.capture_excluded
+            || self.stage.hide_policy().screenshot
+            || unsafe {
+                GetWindowDisplayAffinity(self.render_window.0, &mut affinity).is_ok()
+                    && affinity == WDA_EXCLUDEFROMCAPTURE.0
+            };
+        renderer.set_capture_hidden(hidden);
+        self.renderer = Some(renderer);
         Ok(())
     }
 

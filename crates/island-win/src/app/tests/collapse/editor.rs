@@ -249,7 +249,7 @@ fn screenshot_hide_excludes_and_restores_the_render_window_and_editor() -> Resul
 }
 
 #[test]
-fn translucent_material_excludes_render_window_and_restores_for_solid() -> Result<(), Error> {
+fn translucent_material_keeps_screenshot_setting_in_charge() -> Result<(), Error> {
     fixture(|app, _, _| {
         let now = Duration::ZERO;
         let affinity = |app: &App| -> Result<[u32; 2], Error> {
@@ -266,10 +266,10 @@ fn translucent_material_excludes_render_window_and_restores_for_solid() -> Resul
         app.stage
             .handle(Input::VisualMaterial(VisualMaterial::Acrylic), now);
         app.sync_capture_exclusion();
+        assert_eq!(affinity(app)?, [WDA_NONE.0; 2]);
+        app.apply_screenshot_hide(true);
         assert_eq!(affinity(app)?, [WDA_EXCLUDEFROMCAPTURE.0; 2]);
-        app.stage
-            .handle(Input::VisualMaterial(VisualMaterial::Solid), now);
-        app.sync_capture_exclusion();
+        app.apply_screenshot_hide(false);
         assert_eq!(affinity(app)?, [WDA_NONE.0; 2]);
         Ok(())
     })

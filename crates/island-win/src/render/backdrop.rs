@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 use windows::Win32::{
-    Foundation::RECT,
+    Foundation::{HWND, RECT},
     Graphics::{
         Direct3D11::*,
         Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC},
@@ -26,7 +26,7 @@ use windows::Win32::{
     UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
     UI::WindowsAndMessaging::{
         GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-        SM_YVIRTUALSCREEN,
+        SM_YVIRTUALSCREEN, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
     },
 };
 
@@ -69,6 +69,12 @@ struct Shared {
     wake: Condvar,
     frame: Mutex<Option<Captured>>,
     delivered: AtomicBool,
+    /// 当前渲染窗口；抓取期间临时排除自身，结束后恢复。
+    hwnd: isize,
+    /// 用户开启「截图中隐藏」时的持久排除状态。
+    persistent_hidden: AtomicBool,
+    /// 串行化持久开关与抓取期间的临时捕获排除切换。
+    affinity: Mutex<()>,
 }
 
 pub(super) struct Backdrop {
@@ -82,7 +88,7 @@ pub(super) struct Backdrop {
 }
 
 impl Backdrop {
-    pub fn new(device: ID3D11Device) -> Self {
+    pub fn new(device: ID3D11Device, hwnd: HWND) -> Self {
         Self {
             device,
             shared: Arc::new(Shared {
@@ -94,6 +100,9 @@ impl Backdrop {
                 wake: Condvar::new(),
                 frame: Mutex::new(None),
                 delivered: AtomicBool::new(false),
+                hwnd: hwnd.0 as isize,
+                persistent_hidden: AtomicBool::new(false),
+                affinity: Mutex::new(()),
             }),
             worker: None,
             active: false,
@@ -140,6 +149,15 @@ impl Backdrop {
         }
         self.shared.delivered.store(false, Ordering::Release);
         *self.shared.frame.lock().unwrap() = None;
+    }
+
+    /// 「截图中隐藏」开关是唯一的持久捕获排除来源；抓取时的临时排除只在后台线程内短暂生效。
+    pub fn set_capture_hidden(&self, hide: bool) {
+        let _guard = self.shared.affinity.lock().unwrap();
+        self.shared.persistent_hidden.store(hide, Ordering::Release);
+        if let Err(error) = set_affinity(HWND(self.shared.hwnd as *mut _), hide) {
+            tracing::warn!(%error, "screenshot exclusion failed");
+        }
     }
 
     /// 接收本轮绘制需要的屏幕裁剪范围；变化时立即唤醒后台采样线程。
@@ -303,6 +321,16 @@ fn live_capture_enabled() -> bool {
     !cfg!(test) || std::env::var_os("ISLAND_LIVE_CAPTURE").is_some()
 }
 
+fn set_affinity(hwnd: HWND, hide: bool) -> windows::core::Result<()> {
+    let mode = if hide {
+        WDA_EXCLUDEFROMCAPTURE
+    } else {
+        WDA_NONE
+    };
+    // SAFETY: hwnd 属于本进程的渲染窗口，只在持有 affinity 锁时切换其显示亲和性。
+    unsafe { SetWindowDisplayAffinity(hwnd, mode) }
+}
+
 struct Dib {
     mem: HDC,
     bitmap: HBITMAP,
@@ -362,7 +390,22 @@ fn capture_loop(shared: Arc<Shared>) {
             }
         };
         let rect = clamp_rect(rect);
-        if let Some(captured) = capture_once(screen, &mut dib, rect) {
+        let hwnd = HWND(shared.hwnd as *mut _);
+        let captured = {
+            let _guard = shared.affinity.lock().unwrap();
+            let persistent = shared.persistent_hidden.load(Ordering::Acquire);
+            let temporary = !persistent && set_affinity(hwnd, true).is_ok();
+            if !persistent && !temporary {
+                None
+            } else {
+                let captured = capture_once(screen, &mut dib, rect);
+                if temporary && !shared.persistent_hidden.load(Ordering::Acquire) {
+                    let _ = set_affinity(hwnd, false);
+                }
+                captured
+            }
+        };
+        if let Some(captured) = captured {
             let changed = captured.rect.left != last_rect.left
                 || captured.rect.top != last_rect.top
                 || captured.rect.right != last_rect.right
