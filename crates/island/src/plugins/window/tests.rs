@@ -6,6 +6,7 @@ use crate::plugins::{
 };
 use island_core::{
     DockPosition, IslandScale, MinimalThreshold, MonitorPolicy, ReducedMotionPolicy,
+    VisualMaterial,
     activity::{ActivityId, ChannelId, ChannelPolicy, InterruptionLevel, Residency},
     prefs::{
         ActionId, PluginHealth, PrefsActionEvent, PrefsNode, PreviewUnavailable, SettingValue,
@@ -535,6 +536,7 @@ fn exercise(controls: Arc<tray::Tray>, dir: PathBuf) -> Result<()> {
     ))?;
     window.dispatch(Command::AvoidCloseButtons(false))?;
     window.dispatch(Command::ExpandOnHover(true))?;
+    window.dispatch(Command::Material(VisualMaterial::Glass))?;
     window.dispatch(Command::Motion(ReducedMotionPolicy::Reduced))?;
     window.dispatch(Command::WindowHide(WindowMode::Fullscreen, false))?;
     window.dispatch(Command::WindowHide(WindowMode::Maximized, true))?;
@@ -571,6 +573,7 @@ fn exercise(controls: Arc<tray::Tray>, dir: PathBuf) -> Result<()> {
             && !s.environment.avoid_close_buttons
             && s.environment.expand_on_hover
             && s.environment.reduced_motion == ReducedMotionPolicy::Reduced
+            && s.environment.material == VisualMaterial::Glass
             && s.environment.auto_hide_dock
             && !s.environment.hide_policy.fullscreen
             && s.environment.hide_policy.maximized
@@ -586,6 +589,7 @@ fn exercise(controls: Arc<tray::Tray>, dir: PathBuf) -> Result<()> {
     assert_eq!(saved.dock_position, DockPosition::BottomRight);
     assert!(!saved.avoid_close_buttons);
     assert!(saved.expand_on_hover);
+    assert_eq!(saved.material, VisualMaterial::Glass);
     assert!(saved.auto_hide_dock);
     assert!(saved.hide_policy.screenshot);
     assert_eq!(&*saved.hide_policy.maximized_allowlist, &["browser.exe"]);
@@ -630,6 +634,7 @@ fn exercise(controls: Arc<tray::Tray>, dir: PathBuf) -> Result<()> {
     window.dispatch(Command::MinimalThreshold(MinimalThreshold::default()))?;
     window.dispatch(Command::AvoidCloseButtons(true))?;
     window.dispatch(Command::ExpandOnHover(false))?;
+    window.dispatch(Command::Material(VisualMaterial::Solid))?;
     window.dispatch(Command::AutoHideDock(false))?;
     until(&mut window, |s| {
         s.environment.scale.percent().is_none()
@@ -637,6 +642,7 @@ fn exercise(controls: Arc<tray::Tray>, dir: PathBuf) -> Result<()> {
             && s.environment.dock_position == DockPosition::TopCenter
             && s.environment.avoid_close_buttons
             && !s.environment.expand_on_hover
+            && s.environment.material == VisualMaterial::Solid
             && !s.environment.auto_hide_dock
     });
     window.runtime.writers.config.flush()?;
@@ -646,6 +652,7 @@ fn exercise(controls: Arc<tray::Tray>, dir: PathBuf) -> Result<()> {
     assert_eq!(reset.dock_position, DockPosition::default());
     assert!(reset.avoid_close_buttons);
     assert!(!reset.expand_on_hover);
+    assert_eq!(reset.material, VisualMaterial::Solid);
     assert!(!reset.auto_hide_dock);
     let probe = saved.plugins.iter().find(|p| p.id == "probe").unwrap();
     for name in ["live", "second"] {

@@ -286,6 +286,7 @@ impl Window {
             Command::AutoHideDock(enabled) => runtime.auto_hide_dock(enabled)?,
             Command::AvoidCloseButtons(enabled) => runtime.avoid_close_buttons(enabled)?,
             Command::ExpandOnHover(enabled) => runtime.expand_on_hover(enabled)?,
+            Command::Material(material) => runtime.material(material)?,
             Command::Motion(policy) => runtime.motion(policy)?,
             Command::WindowHide(mode, hide) => runtime.window_hide(mode, hide)?,
             Command::ScreenshotHide(hide) => runtime.screenshot_hide(hide)?,

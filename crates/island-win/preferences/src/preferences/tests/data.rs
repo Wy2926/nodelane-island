@@ -353,6 +353,7 @@ pub fn apply(s: &mut Snapshot, command: &Command) {
         }
         Command::AvoidCloseButtons(value) => s.environment.avoid_close_buttons = *value,
         Command::ExpandOnHover(value) => s.environment.expand_on_hover = *value,
+        Command::Material(value) => s.environment.material = *value,
         Command::Enable(id, enabled) => {
             let p = Arc::make_mut(&mut s.plugins)
                 .iter_mut()

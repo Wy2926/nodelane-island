@@ -272,6 +272,7 @@ impl Window {
         environment.auto_hide_dock = globals.auto_hide_dock;
         environment.avoid_close_buttons = globals.avoid_close_buttons;
         environment.expand_on_hover = globals.expand_on_hover;
+        environment.material = globals.material;
         environment.reduced_motion = globals.reduced_motion;
         environment.hide_policy = globals.hide_policy;
         environment.log_failed = crate::logging::Log::failed();

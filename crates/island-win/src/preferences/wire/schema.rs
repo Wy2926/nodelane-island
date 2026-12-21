@@ -11,7 +11,7 @@ use island_core::{
         window::*,
         *,
     },
-    stage::{HidePolicy, WindowMode},
+    stage::{HidePolicy, VisualMaterial, WindowMode},
     view::*,
 };
 use std::sync::Arc;
@@ -109,6 +109,7 @@ variants!(
     Scale(scale),
     AutoHideDock(value),
     ExpandOnHover(value),
+    Material(material),
     Motion(policy),
     WindowHide(mode, value),
     ScreenshotHide(value),
@@ -171,6 +172,7 @@ record!(
     avoid_close_buttons,
     expand_on_hover,
     reduced_motion,
+    material,
     hide_policy,
     autostart,
     shortcuts,
@@ -233,6 +235,7 @@ variants!(
 );
 variants!(island_core::DockEdge, Top, Bottom, Left, Right);
 variants!(ReducedMotionPolicy, System, Reduced, Full);
+variants!(VisualMaterial, Solid, Acrylic, Glass);
 record!(HotkeyConfig, enabled, binding);
 record!(
     Shortcut,

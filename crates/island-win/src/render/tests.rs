@@ -7,7 +7,7 @@ use island_core::{
     geometry::{Point, Viewport},
     layout::Paint,
     scene::{Anchor, BlobId, SceneBlob},
-    stage::{Gesture, Input},
+    stage::{Gesture, Input, VisualMaterial},
     view::{CanvasOp, Color, Rect, TextStyle, View},
 };
 use windows::{

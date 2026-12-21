@@ -4,6 +4,7 @@ use crate::config_writer::ConfigEdit;
 use anyhow::{Context, Result, bail, ensure};
 use island_core::{
     DockPosition, HotkeyConfig, IslandScale, MinimalThreshold, MonitorPolicy, ReducedMotionPolicy,
+    VisualMaterial,
     activity::{ChannelId, ChannelPolicy, InterruptionLevel, Residency},
     hotkey::Bindings,
     prefs::{
@@ -342,6 +343,15 @@ impl Runtime {
 
     pub(super) fn expand_on_hover(&self, enabled: bool) -> Result<()> {
         self.submit(vec![edit(&["expand_on_hover"], false, enabled)])
+    }
+
+    pub(super) fn material(&self, material: VisualMaterial) -> Result<()> {
+        let value = match material {
+            VisualMaterial::Solid => None,
+            VisualMaterial::Acrylic => Some(Value::String("acrylic".into())),
+            VisualMaterial::Glass => Some(Value::String("glass".into())),
+        };
+        self.submit(vec![ConfigEdit::new(&["material"], None, value.as_ref())])
     }
 
     pub(super) fn window_hide(&self, mode: WindowMode, hide: bool) -> Result<()> {

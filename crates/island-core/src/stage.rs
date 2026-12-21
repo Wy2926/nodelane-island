@@ -136,6 +136,25 @@ impl ReducedMotionPolicy {
     }
 }
 
+/// 岛主体的渲染材质：默认纯黑保持既有视觉，亚克力与液态玻璃为可选半透明主题。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VisualMaterial {
+    #[default]
+    Solid,
+    Acrylic,
+    Glass,
+}
+
+impl VisualMaterial {
+    pub const fn index(self) -> u32 {
+        match self {
+            Self::Solid => 0,
+            Self::Acrylic => 1,
+            Self::Glass => 2,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Input {
     Command(HostCommand),
@@ -177,6 +196,7 @@ pub enum Input {
     AutoHideDock(bool),
     AvoidCloseButtons(bool),
     ExpandOnHover(bool),
+    VisualMaterial(VisualMaterial),
     BeginNavigation,
     EndNavigation,
     /// 撤销胶囊拖动、菜单或导航，不代替用户关闭展开体。
@@ -447,6 +467,7 @@ pub struct Stage<M> {
     taskbars: Vec<Taskbar>,
     top_bars: Vec<Rect>,
     avoid_close_buttons: bool,
+    material: VisualMaterial,
     avoidance: avoidance::Avoidance,
     minimal_threshold: MinimalThreshold,
     /// 主屏在首位。只有 Dock 使用 viewport；各工作区共享互不重叠的桌面 DIP 坐标。
@@ -530,6 +551,7 @@ impl<M: TextMeasurer> Stage<M> {
             taskbars: Vec::new(),
             top_bars: Vec::new(),
             avoid_close_buttons: false,
+            material: VisualMaterial::default(),
             avoidance: avoidance::Avoidance::default(),
             minimal_threshold: MinimalThreshold::default(),
             monitors: Vec::new(),
@@ -603,6 +625,9 @@ impl<M: TextMeasurer> Stage<M> {
     }
     pub fn frame(&self) -> &Frame {
         &self.frame
+    }
+    pub fn material(&self) -> VisualMaterial {
+        self.material
     }
     /// 宿主在归还键盘焦点前确认交接意图；实际开窗请求仍由 drain_events 分发。
     pub fn preferences_pending(&self) -> bool {
@@ -866,6 +891,12 @@ impl<M: TextMeasurer> Stage<M> {
             | Input::Commands(..)
             | Input::ExpandCommand(..) => {}
             Input::AvoidCloseButtons(enabled) => self.avoid_close_buttons = enabled,
+            Input::VisualMaterial(material) => {
+                if self.material != material {
+                    self.material = material;
+                    self.dirty = true;
+                }
+            }
             Input::CloseButtons(buttons) => self.avoidance.observe(buttons),
             Input::Viewport(viewport) => {
                 if self.viewport.monitor != viewport.monitor {

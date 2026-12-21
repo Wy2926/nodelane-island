@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     DockPosition, Hotkey, HotkeyConfig, IslandScale, MinimalThreshold, MonitorPolicy,
-    ReducedMotionPolicy,
+    ReducedMotionPolicy, VisualMaterial,
     activity::{
         ActivityId, ChannelId, ChannelPolicy, DetachedGroup, InterruptionLevel, Presentation,
         Residency,
@@ -245,6 +245,7 @@ pub struct Environment {
     pub auto_hide_dock: bool,
     pub avoid_close_buttons: bool,
     pub expand_on_hover: bool,
+    pub material: VisualMaterial,
     pub reduced_motion: ReducedMotionPolicy,
     pub hide_policy: HidePolicy,
     pub autostart: bool,
@@ -271,6 +272,7 @@ impl Default for Environment {
             auto_hide_dock: false,
             avoid_close_buttons: true,
             expand_on_hover: false,
+            material: VisualMaterial::default(),
             reduced_motion: ReducedMotionPolicy::default(),
             hide_policy: HidePolicy::default(),
             autostart: false,
@@ -402,6 +404,7 @@ pub enum Command {
     AutoHideDock(bool),
     AvoidCloseButtons(bool),
     ExpandOnHover(bool),
+    Material(VisualMaterial),
     Motion(ReducedMotionPolicy),
     WindowHide(WindowMode, bool),
     ScreenshotHide(bool),

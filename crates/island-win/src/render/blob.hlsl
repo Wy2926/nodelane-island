@@ -16,6 +16,7 @@ cbuffer Scene : register(b0) {
     float flat_edge;
     Blob blobs[8];
     Coupling edges[7];
+    uint4 style;
 };
 Texture2DArray<float4> content : register(t0);
 static const uint FOCUS_RING = 1, MENU = 2;
@@ -76,6 +77,7 @@ float4 pixel(float4 position : SV_Position) : SV_Target {
         float3 stroke=0, field=0;
         float3 decor=0;
         float occupied=0;
+        float2 nearest_p=0, nearest_half=1;
         [loop] for (uint i=0; i<count; ++i) {
             Blob b = blobs[i];
             if (b.layer != group) continue;
@@ -111,6 +113,8 @@ float4 pixel(float4 position : SV_Position) : SV_Target {
                 field = d;
                 stroke = strokes[i];
                 opacity = b.opacity;
+                nearest_p = p;
+                nearest_half = max(b.half_size, float2(1, 1));
             }
         }
         [loop] for (uint j=0; j<links; ++j) {
@@ -134,9 +138,54 @@ float4 pixel(float4 position : SV_Position) : SV_Target {
         // 内容已带自身动效的透明度，包括锚点被吸收时的淡出。
         float ink_a = ink.a*cover;
         float3 surface = stroke*rim + decor*(1-occupied);
-        float4 layer = float4(ink.rgb*cover + surface*(1-ink_a), ink_a + fill*(1-ink_a));
-        layer.a += shade*(1-layer.a);
-        result = layer + result*(1-layer.a);
+        // style.x：0 纯黑，1 亚克力，2 液态玻璃。默认纯黑保留原逐像素合成公式。
+        uint material = style.x;
+        if (material == 0) {
+            float4 layer = float4(ink.rgb*cover + surface*(1-ink_a), ink_a + fill*(1-ink_a));
+            layer.a += shade*(1-layer.a);
+            result = layer + result*(1-layer.a);
+        } else {
+            float2 n = clamp(nearest_p / nearest_half, -1.5, 1.5);
+            float t = saturate(0.5 + 0.5 * n.y);
+            float3 color;
+            float fill_alpha;
+            float3 glow = 0;
+            if (material == 1) {
+                // 亚克力：深石板底、顶部微亮、细颗粒与左上高光边，像磨砂暗色亚克力。
+                float3 top = float3(0.105, 0.122, 0.160);
+                float3 bottom = float3(0.034, 0.043, 0.064);
+                color = lerp(top, bottom, t);
+                float grain = (frac(sin(dot(floor(position.xy), float2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.028;
+                color += grain;
+                fill_alpha = lerp(0.88, 0.93, t);
+                color += float3(0.62, 0.70, 0.82) * ((1 - t) * 0.045);
+                float facing = saturate(dot(normalize(field.yz + 1e-4), normalize(float2(-0.45, -1.0))));
+                float edge = saturate(1.0 - abs(d) / 2.0);
+                glow = float3(0.72, 0.80, 0.92) * (edge * (0.14 + 0.20 * facing) * cover * opacity);
+            } else {
+                // 液态玻璃：冷色半透明底、对角高光带、左上亮边与右下内阴影。
+                float3 top = float3(0.060, 0.098, 0.165);
+                float3 bottom = float3(0.018, 0.032, 0.066);
+                color = lerp(top, bottom, t);
+                fill_alpha = lerp(0.84, 0.90, t);
+                float diagonal = n.x * 0.75 + n.y * 0.66;
+                float b1 = (diagonal + 0.35) * 1.7;
+                float b2 = (diagonal - 0.55) * 2.4;
+                float band = exp(-b1 * b1) * 0.11 + exp(-b2 * b2) * 0.045;
+                color += float3(0.62, 0.78, 1.0) * band;
+                fill_alpha = min(0.94, fill_alpha + band * 0.20);
+                float facing = saturate(dot(normalize(field.yz + 1e-4), normalize(float2(-0.45, -1.0))));
+                float edge = saturate(1.0 - abs(d) / 2.5);
+                glow = float3(0.70, 0.88, 1.0) * (edge * (0.20 + 0.36 * facing) * cover * opacity);
+                float inner = saturate(1.0 - abs(d) / 5.0);
+                color *= 1.0 - inner * 0.18 * t;
+            }
+            float fill_a = fill_alpha * cover * opacity;
+            float3 fill_rgb = color * fill_a + glow + surface;
+            float4 layer = float4(ink.rgb*cover + fill_rgb*(1-ink_a), ink_a + fill_a*(1-ink_a));
+            layer.a += shade*(1-layer.a);
+            result = layer + result*(1-layer.a);
+        }
     }
     return result;
 }

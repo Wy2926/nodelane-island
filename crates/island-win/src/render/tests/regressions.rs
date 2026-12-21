@@ -1464,3 +1464,97 @@ fn dead_image_and_path_sources_are_collected_without_uploading_another_asset() -
     assert!(!d.gpu.pipeline.painter.has_image_binding());
     Ok(())
 }
+
+#[test]
+fn visual_materials_tint_translucent_surfaces_and_restore_solid() -> Result<()> {
+    let mut d = Desktop::new(2., true)?;
+    d.activity("resident", 1, blank_anchor());
+    d.settle();
+    let dock = BlobId::Anchor(Anchor::Dock);
+    let center = d.blob(dock).contour.center;
+    let top = Point::new(center.x, center.y - 8.);
+    let bottom = Point::new(center.x, center.y + 8.);
+    let solid = d.capture(None)?;
+    assert_eq!(d.pixel(&solid, center), [0, 0, 0, 255]);
+    assert_eq!(d.stage.material(), VisualMaterial::Solid);
+
+    d.input(Input::VisualMaterial(VisualMaterial::Acrylic));
+    assert_eq!(d.stage.material(), VisualMaterial::Acrylic);
+    let acrylic = d.capture(None)?;
+    let center_px = d.pixel(&acrylic, center);
+    let top_px = d.pixel(&acrylic, top);
+    let bottom_px = d.pixel(&acrylic, bottom);
+    assert!(
+        (215..255).contains(&center_px[3]),
+        "acrylic should stay translucent and readable: {center_px:?}"
+    );
+    assert!(
+        top_px[3] < bottom_px[3],
+        "acrylic vertical gradient: {top_px:?} vs {bottom_px:?}"
+    );
+    assert!(
+        center_px[..3].iter().all(|&channel| channel < 70),
+        "acrylic tint should be dark slate: {center_px:?}"
+    );
+
+    d.input(Input::VisualMaterial(VisualMaterial::Glass));
+    let glass = d.capture(None)?;
+    let glass_px = d.pixel(&glass, center);
+    assert_ne!(glass_px, center_px);
+    assert!(
+        glass_px[3] < center_px[3],
+        "glass should be more translucent than acrylic: {glass_px:?} vs {center_px:?}"
+    );
+    assert!(
+        glass_px[2] > center_px[2],
+        "glass should carry a cooler blue highlight: {glass_px:?} vs {center_px:?}"
+    );
+
+    d.input(Input::VisualMaterial(VisualMaterial::Solid));
+    let restored = d.capture(None)?;
+    assert_eq!(restored.bgra, solid.bgra);
+    if let Ok(directory) = std::env::var("ISLAND_MATERIAL_SHOTS") {
+        let over_desktop = |image: &Pixels| {
+            let mut output = Pixels {
+                left: image.left,
+                top: image.top,
+                width: image.width,
+                height: image.height,
+                bgra: Vec::with_capacity(image.bgra.len()),
+            };
+            let span = f32::from((image.width + image.height) as u16).max(1.);
+            for y in 0..image.height {
+                for x in 0..image.width {
+                    let t = (x + y) as f32 / span;
+                    let background = [
+                        f32::from(0xd5u8) + (0x6a - 0xd5) as f32 * t,
+                        f32::from(0x7bu8) + (0xa0 - 0x7b) as f32 * t,
+                        f32::from(0x3au8) + (0xe0 - 0x3a) as f32 * t,
+                    ];
+                    let i = ((y * image.width + x) * 4) as usize;
+                    let alpha = f32::from(image.bgra[i + 3]) / 255.;
+                    for c in 0..3 {
+                        output.bgra.push(
+                            (f32::from(image.bgra[i + c]) + background[c] * (1. - alpha)).round()
+                                as u8,
+                        );
+                    }
+                    output.bgra.push(255);
+                }
+            }
+            output
+        };
+        crate::export_frames(
+            directory.into(),
+            vec![
+                ("solid", over_desktop(&solid)),
+                ("acrylic", over_desktop(&acrylic)),
+                ("glass", over_desktop(&glass)),
+            ],
+        )
+        .map_err(|error| {
+            windows::core::Error::new(windows::Win32::Foundation::E_FAIL, error.to_string())
+        })?;
+    }
+    Ok(())
+}

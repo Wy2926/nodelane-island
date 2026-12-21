@@ -299,6 +299,10 @@ impl<M: TextMeasurer> Stage<M> {
             return false;
         };
         child.set_reduced_motion(self.reduced, now);
+        if child.material != self.material {
+            child.material = self.material;
+            child.dirty = true;
+        }
         if let Some(mut snapshot) = active.pending.take() {
             self.apply_transient(child, &mut snapshot, origin, now);
         } else if moved {

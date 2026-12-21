@@ -66,8 +66,10 @@ pub(super) struct Constants {
     flat_edge: f32,
     pub blobs: [Blob; MAX_CLUSTER_BLOBS],
     edges: [Edge; MAX_CLUSTER_BLOBS - 1],
+    /// x: VisualMaterial 索引；其余保留供着色器后续扩展。
+    style: [u32; 4],
 }
-const _: () = assert!(size_of::<Constants>() == 32 + 8 * 80 + 7 * 16);
+const _: () = assert!(size_of::<Constants>() == 32 + 8 * 80 + 7 * 16 + 16);
 
 impl Constants {
     pub fn from_cluster(
@@ -79,6 +81,7 @@ impl Constants {
     ) -> Self {
         let mut result = Self {
             count: c.blobs().len() as u32,
+            style: [stage.material().index(), 0, 0, 0],
             ..Default::default()
         };
         // An explicit edge joins the silhouettes even when its smoothing width is zero.

@@ -1554,15 +1554,24 @@ fn environment() {
     keypress(&prefs, "down");
     keypress(&prefs, "enter");
     assert!(matches!(next(), Ok(Command::Scale(scale)) if scale.percent() == Some(75)));
-    click(&prefs, 1030., 385.);
+    click(&prefs, 1030., 392.);
+    keypress(&prefs, "down");
+    keypress(&prefs, "enter");
+    assert!(matches!(
+        next(),
+        Ok(Command::Material(
+            island_core::stage::VisualMaterial::Acrylic
+        ))
+    ));
+    click(&prefs, 1030., 456.);
     for _ in 0..6 {
         keypress(&prefs, "down");
     }
     keypress(&prefs, "enter");
     assert!(matches!(next(), Ok(Command::MinimalThreshold(t)) if t.percent() == Some(30)));
-    click(&prefs, 1030., 500.);
+    click(&prefs, 1030., 572.);
     assert!(matches!(next(), Ok(Command::AvoidCloseButtons(false))));
-    click(&prefs, 1030., 565.);
+    click(&prefs, 1030., 640.);
     assert!(matches!(next(), Ok(Command::ExpandOnHover(true))));
     shot(&prefs, "environment-avoidance");
     drive(&prefs, |p, _, cx| {
@@ -1570,9 +1579,9 @@ fn environment() {
         cx.notify();
     });
     settle(&prefs);
-    click(&prefs, 1030., 391.);
+    click(&prefs, 1030., 462.);
     assert!(matches!(next(), Ok(Command::AutoHideDock(true))));
-    click(&prefs, 1030., 521.);
+    click(&prefs, 1030., 592.);
     assert!(matches!(
         next(),
         Ok(Command::WindowHide(WindowMode::Maximized, true))
@@ -1588,11 +1597,11 @@ fn environment() {
         assert!(matches!(next(), Ok(Command::AllowApp(m, app, true)) if m == mode && app == name));
     }
     shot(&prefs, "environment-allowlists");
-    click(&prefs, 469., 618.);
+    click(&prefs, 469., 689.);
     assert!(
         matches!(next(), Ok(Command::AllowApp(WindowMode::Maximized, name, false)) if name == "editor.exe")
     );
-    click(&prefs, 1030., 461.);
+    click(&prefs, 1030., 532.);
     assert!(matches!(
         next(),
         Ok(Command::WindowHide(WindowMode::Fullscreen, false))
