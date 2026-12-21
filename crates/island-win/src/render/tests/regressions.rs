@@ -1055,7 +1055,17 @@ fn bridge_blends_prominent_stroke_and_opacity_with_the_same_smooth_min_weight() 
             frame.blobs[j].opacity = a;
         }
         let constants = Constants::from_cluster(&frame, c, d.scale, origin, &d.stage);
-        d.gpu.paint(&d.stage, 0, index, &constants, origin, None)?;
+        d.gpu.paint(
+            &d.stage,
+            0,
+            index,
+            PaintTarget {
+                constants: &constants,
+                offset: origin,
+                overlay: None,
+                backdrop: None,
+            },
+        )?;
         let image = d.gpu.capture(d.extent)?;
         assert!(
             image
@@ -1556,5 +1566,130 @@ fn visual_materials_tint_translucent_surfaces_and_restore_solid() -> Result<()> 
             windows::core::Error::new(windows::Win32::Foundation::E_FAIL, error.to_string())
         })?;
     }
+    Ok(())
+}
+
+#[test]
+fn captured_desktop_drives_acrylic_and_glass_blur() -> Result<()> {
+    let mut d = Desktop::new(1., true)?;
+    d.activity("resident", 1, blank_anchor());
+    d.settle();
+    let dock = BlobId::Anchor(Anchor::Dock);
+    let center = d.blob(dock).contour.center;
+
+    d.input(Input::VisualMaterial(VisualMaterial::Acrylic));
+    let fallback = d.capture(None)?;
+    let fallback_px = d.pixel(&fallback, center);
+    assert!(fallback_px[3] < 255, "无桌面纹理时应保留半透明回退");
+
+    // 注入左白右黑的桌面帧：采样可用后材质应变为覆盖桌面的不透明模糊结果。
+    let (width, height) = (200u32, 100u32);
+    let mut split = vec![0u8; (width * height * 4) as usize];
+    for y in 0..height {
+        for x in 0..width {
+            if x < width / 2 {
+                let i = ((y * width + x) * 4) as usize;
+                split[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
+            }
+        }
+    }
+    let rect = RECT {
+        left: center.x.floor() as i32 - 100,
+        top: center.y.floor() as i32 - 50,
+        right: center.x.floor() as i32 + 100,
+        bottom: center.y.floor() as i32 + 50,
+    };
+    d.gpu.set_test_backdrop(rect, width, height, &split);
+    let acrylic = d.capture(None)?;
+    let acrylic_px = d.pixel(&acrylic, center);
+    let left_px = d.pixel(&acrylic, Point::new(center.x - 12., center.y));
+    let right_px = d.pixel(&acrylic, Point::new(center.x + 12., center.y));
+    assert_eq!(acrylic_px[3], 255);
+    assert!(
+        left_px[1] > right_px[1] + 8,
+        "桌面纹理应按屏幕坐标映射并模糊过渡: left={left_px:?} right={right_px:?}"
+    );
+    assert!(
+        acrylic_px[..3].iter().all(|&channel| channel > 20),
+        "亚克力应透出模糊后的桌面亮度: {acrylic_px:?}"
+    );
+
+    d.input(Input::VisualMaterial(VisualMaterial::Glass));
+    let glass = d.capture(None)?;
+    let glass_px = d.pixel(&glass, center);
+    assert_eq!(glass_px[3], 255);
+    assert!(
+        glass_px[1] > acrylic_px[1],
+        "液态玻璃的桌面透射应比亚克力更亮: {glass_px:?} vs {acrylic_px:?}"
+    );
+
+    d.input(Input::VisualMaterial(VisualMaterial::Solid));
+    let solid = d.capture(None)?;
+    assert_eq!(d.pixel(&solid, center), [0, 0, 0, 255]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "real desktop capture; run with ISLAND_LIVE_CAPTURE=1"]
+fn live_desktop_capture_feeds_material() -> Result<()> {
+    let mut d = Desktop::new(1., false)?;
+    d.activity("resident", 1, blank_anchor());
+    d.settle();
+    let dock = BlobId::Anchor(Anchor::Dock);
+    let center = d.blob(dock).contour.center;
+    d.input(Input::VisualMaterial(VisualMaterial::Acrylic));
+    let _ = d.capture(None)?;
+    let mut updated = false;
+    for _ in 0..80 {
+        if d.gpu.poll_backdrop(true) {
+            updated = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        updated,
+        "background desktop capture did not deliver a frame"
+    );
+    let acrylic = d.capture(None)?;
+    let pixel = d.pixel(&acrylic, center);
+    assert_eq!(
+        pixel[3], 255,
+        "captured backdrop should make the material opaque"
+    );
+    d.input(Input::VisualMaterial(VisualMaterial::Glass));
+    let glass = d.capture(None)?;
+    assert_eq!(
+        d.pixel(&glass, center)[3],
+        255,
+        "glass should also sample the captured desktop"
+    );
+    if let Ok(directory) = std::env::var("ISLAND_MATERIAL_SHOTS") {
+        crate::export_frames(
+            directory.into(),
+            vec![("live-acrylic", acrylic), ("live-glass", glass)],
+        )
+        .map_err(|error| {
+            windows::core::Error::new(windows::Win32::Foundation::E_FAIL, error.to_string())
+        })?;
+    }
+
+    // 切回纯黑会停止采样线程；再次切换必须能重新启动并恢复采样。
+    d.input(Input::VisualMaterial(VisualMaterial::Solid));
+    let _ = d.capture(None)?;
+    d.input(Input::VisualMaterial(VisualMaterial::Glass));
+    let _ = d.capture(None)?;
+    let mut restarted = false;
+    for _ in 0..80 {
+        if d.gpu.poll_backdrop(true) {
+            restarted = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        restarted,
+        "background desktop capture did not restart after solid mode"
+    );
     Ok(())
 }

@@ -101,7 +101,7 @@ impl PreviewRenderer {
                 .cast::<ID3D11Texture2D>()?;
             let output =
                 created(|out| gpu.device.CreateRenderTargetView(&texture, None, Some(out)))?;
-            gpu.composite(size, &output, Some(&layers), &constants);
+            gpu.composite(size, &output, Some(&layers), &constants, None);
             gpu.context.OMSetRenderTargets(None, None);
             texture
         };

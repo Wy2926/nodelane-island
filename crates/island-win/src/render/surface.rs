@@ -66,10 +66,12 @@ pub(super) struct Constants {
     flat_edge: f32,
     pub blobs: [Blob; MAX_CLUSTER_BLOBS],
     edges: [Edge; MAX_CLUSTER_BLOBS - 1],
-    /// x: VisualMaterial 索引；其余保留供着色器后续扩展。
+    /// 背景纹理仿射：xy 为画布局部像素 (0,0) 的输出内 UV，zw 为每像素 UV 步长。
+    backdrop_map: [f32; 4],
+    /// x: VisualMaterial 索引；y: 是否有真实桌面纹理；z: 桌面帧代次；w: 缩放 ×100。
     style: [u32; 4],
 }
-const _: () = assert!(size_of::<Constants>() == 32 + 8 * 80 + 7 * 16 + 16);
+const _: () = assert!(size_of::<Constants>() == 32 + 8 * 80 + 7 * 16 + 32);
 
 impl Constants {
     pub fn from_cluster(
@@ -154,6 +156,13 @@ impl Constants {
             };
         }
         result
+    }
+
+    pub fn apply_backdrop(&mut self, binding: &super::backdrop::Binding) {
+        self.backdrop_map = binding.map;
+        self.style[1] = 1;
+        self.style[2] = binding.generation;
+        self.style[3] = (binding.scale * 100.).round().max(1.) as u32;
     }
 
     pub fn focus(ring: &FocusRing, scale: f32, origin: (f32, f32)) -> Self {

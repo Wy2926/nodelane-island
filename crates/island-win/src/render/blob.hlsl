@@ -16,9 +16,12 @@ cbuffer Scene : register(b0) {
     float flat_edge;
     Blob blobs[8];
     Coupling edges[7];
+    float4 backdrop_map;
     uint4 style;
 };
 Texture2DArray<float4> content : register(t0);
+Texture2D<float4> backdrop_tex : register(t1);
+SamplerState backdrop_sampler : register(s0);
 static const uint FOCUS_RING = 1, MENU = 2;
 
 float4 vertex(uint id : SV_VertexID) : SV_Position {
@@ -55,6 +58,22 @@ float3 bridge(float3 a, float3 b, float k, float h) {
     float3 field = lerp(b,a,h);
     field.x -= k*h*(1-h);
     return field;
+}
+
+float3 sample_backdrop(float2 canvas_px, float radius) {
+    float2 uv = backdrop_map.xy + canvas_px * backdrop_map.zw;
+    float2 step_uv = backdrop_map.zw * (radius * 0.33);
+    float3 sum = 0;
+    float weight_sum = 0;
+    [unroll] for (int j = -3; j <= 3; ++j) {
+        [unroll] for (int i = -3; i <= 3; ++i) {
+            float2 o = float2(i, j);
+            float w = exp(-0.5 * dot(o, o) / 2.56);
+            sum += backdrop_tex.SampleLevel(backdrop_sampler, uv + o * step_uv, 0.0).rgb * w;
+            weight_sum += w;
+        }
+    }
+    return sum / weight_sum;
 }
 
 float4 pixel(float4 position : SV_Position) : SV_Target {
@@ -150,8 +169,45 @@ float4 pixel(float4 position : SV_Position) : SV_Target {
             float3 color;
             float fill_alpha;
             float3 glow = 0;
-            if (material == 1) {
-                // 亚克力：深石板底、顶部微亮、细颗粒与左上高光边，像磨砂暗色亚克力。
+            float facing = saturate(dot(normalize(field.yz + 1e-4), normalize(float2(-0.45, -1.0))));
+            if (style.y != 0) {
+                // 真实桌面透射：采样桌面帧做高斯模糊；玻璃另加边缘折射与轻微放大。
+                float ui_scale = max(style.w * 0.01, 0.5);
+                float radius = (material == 1 ? 22.0 : 8.0) * ui_scale;
+                float2 sample_px = position.xy;
+                if (material == 2) {
+                    float2 outward = normalize(field.yz + 1e-4);
+                    float depth = max(18.0 * ui_scale, 1.0);
+                    float edge_t = saturate(-d / depth);
+                    float bend = (1.0 - edge_t) * (1.0 - edge_t);
+                    sample_px -= outward * (bend * 10.0 * ui_scale);
+                    sample_px -= nearest_p * 0.035;
+                }
+                float3 desktop = sample_backdrop(sample_px, radius);
+                if (material == 1) {
+                    float luma = dot(desktop, float3(0.2126, 0.7152, 0.0722));
+                    desktop = lerp(float3(luma, luma, luma), desktop, 1.28);
+                    float tint = lerp(0.76, 0.86, t);
+                    color = lerp(desktop, float3(0.045, 0.055, 0.078), tint);
+                    color += float3(0.62, 0.70, 0.82) * ((1 - t) * 0.035);
+                    float edge = saturate(1.0 - abs(d) / 2.0);
+                    glow = float3(0.72, 0.80, 0.92) * (edge * (0.14 + 0.20 * facing) * cover * opacity);
+                } else {
+                    float tint = lerp(0.68, 0.78, t);
+                    color = lerp(desktop, float3(0.035, 0.058, 0.100), tint);
+                    float diagonal = n.x * 0.75 + n.y * 0.66;
+                    float b1 = (diagonal + 0.35) * 1.7;
+                    float b2 = (diagonal - 0.55) * 2.4;
+                    float band = exp(-b1 * b1) * 0.075 + exp(-b2 * b2) * 0.035;
+                    color += float3(0.62, 0.78, 1.0) * band;
+                    float edge = saturate(1.0 - abs(d) / 2.5);
+                    glow = float3(0.70, 0.88, 1.0) * (edge * (0.20 + 0.36 * facing) * cover * opacity);
+                    float inner = saturate(1.0 - abs(d) / 5.0);
+                    color *= 1.0 - inner * 0.14 * t;
+                }
+                fill_alpha = 1.0;
+            } else if (material == 1) {
+                // 采样不可用时的回退：深石板底、顶部微亮、细颗粒与左上高光边。
                 float3 top = float3(0.105, 0.122, 0.160);
                 float3 bottom = float3(0.034, 0.043, 0.064);
                 color = lerp(top, bottom, t);
@@ -159,11 +215,10 @@ float4 pixel(float4 position : SV_Position) : SV_Target {
                 color += grain;
                 fill_alpha = lerp(0.88, 0.93, t);
                 color += float3(0.62, 0.70, 0.82) * ((1 - t) * 0.045);
-                float facing = saturate(dot(normalize(field.yz + 1e-4), normalize(float2(-0.45, -1.0))));
                 float edge = saturate(1.0 - abs(d) / 2.0);
                 glow = float3(0.72, 0.80, 0.92) * (edge * (0.14 + 0.20 * facing) * cover * opacity);
             } else {
-                // 液态玻璃：冷色半透明底、对角高光带、左上亮边与右下内阴影。
+                // 采样不可用时的回退：冷色半透明底、对角高光带、左上亮边与右下内阴影。
                 float3 top = float3(0.060, 0.098, 0.165);
                 float3 bottom = float3(0.018, 0.032, 0.066);
                 color = lerp(top, bottom, t);
@@ -174,7 +229,6 @@ float4 pixel(float4 position : SV_Position) : SV_Target {
                 float band = exp(-b1 * b1) * 0.11 + exp(-b2 * b2) * 0.045;
                 color += float3(0.62, 0.78, 1.0) * band;
                 fill_alpha = min(0.94, fill_alpha + band * 0.20);
-                float facing = saturate(dot(normalize(field.yz + 1e-4), normalize(float2(-0.45, -1.0))));
                 float edge = saturate(1.0 - abs(d) / 2.5);
                 glow = float3(0.70, 0.88, 1.0) * (edge * (0.20 + 0.36 * facing) * cover * opacity);
                 float inner = saturate(1.0 - abs(d) / 5.0);

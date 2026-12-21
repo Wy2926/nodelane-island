@@ -3,6 +3,7 @@ use island_core::{
     DockPosition,
     activity::{ExpandedSize, TransientSnapshot},
     layout::Paint,
+    stage::VisualMaterial,
     view::{Color, EditorEvent, EditorOptions, ScrollStyle, TextSelection, ViewKind},
 };
 use windows::Win32::UI::{
@@ -244,6 +245,33 @@ fn screenshot_hide_excludes_and_restores_the_render_window_and_editor() -> Resul
         check(WDA_NONE.0)?;
         app.apply_screenshot_hide(true);
         check(WDA_EXCLUDEFROMCAPTURE.0)
+    })
+}
+
+#[test]
+fn translucent_material_excludes_render_window_and_restores_for_solid() -> Result<(), Error> {
+    fixture(|app, _, _| {
+        let now = Duration::ZERO;
+        let affinity = |app: &App| -> Result<[u32; 2], Error> {
+            let mut values = [0; 2];
+            for (slot, window) in [&app.render_window, &app.input_window]
+                .into_iter()
+                .enumerate()
+            {
+                // SAFETY: 两个窗口都由当前测试线程持有。
+                unsafe { GetWindowDisplayAffinity(window.0, &mut values[slot])? };
+            }
+            Ok(values)
+        };
+        app.stage
+            .handle(Input::VisualMaterial(VisualMaterial::Acrylic), now);
+        app.sync_capture_exclusion();
+        assert_eq!(affinity(app)?, [WDA_EXCLUDEFROMCAPTURE.0; 2]);
+        app.stage
+            .handle(Input::VisualMaterial(VisualMaterial::Solid), now);
+        app.sync_capture_exclusion();
+        assert_eq!(affinity(app)?, [WDA_NONE.0; 2]);
+        Ok(())
     })
 }
 

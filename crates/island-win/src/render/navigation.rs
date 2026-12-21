@@ -159,7 +159,7 @@ impl Renderer {
                 finish_draw(draw, end)?;
             }
         }
-        self.present_surface(i, &constants)?;
+        self.present_surface(i, &constants, None)?;
         self.pool[i].last = Some(constants);
         Ok((moved, true))
     }

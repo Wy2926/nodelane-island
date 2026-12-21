@@ -11,7 +11,7 @@ use crate::{
     monitor,
     native::*,
     region::InputRegion,
-    render::{Renderer, TextLayouts, device_loss},
+    render::{BACKDROP_POLL_INTERVAL, Renderer, TextLayouts, device_loss},
     taskbar, top_bar,
 };
 use island_core::{
@@ -21,7 +21,7 @@ use island_core::{
     geometry::Point,
     hotkey::Bindings,
     scene::{BlobId, Frame},
-    stage::{Gesture, HidePolicy, Input, NavigationKey, StageEvent},
+    stage::{Gesture, HidePolicy, Input, NavigationKey, StageEvent, VisualMaterial},
 };
 use std::{
     os::windows::io::{AsRawHandle, OwnedHandle},
@@ -137,6 +137,7 @@ struct App {
     #[cfg(any(test, debug_assertions, feature = "dev-tools"))]
     test: bool,
     windows_visible: bool,
+    capture_excluded: bool,
     redraw: bool,
     captured: Option<Gesture>,
     tracking_leave: bool,
@@ -218,6 +219,7 @@ impl App {
             #[cfg(any(test, debug_assertions, feature = "dev-tools"))]
             test,
             windows_visible: false,
+            capture_excluded: false,
             redraw: true,
             captured: None,
             tracking_leave: false,
@@ -395,6 +397,16 @@ impl App {
             if let Err(error) = window.exclude_from_capture(hide) {
                 tracing::warn!(%error, "screenshot exclusion failed");
             }
+        }
+    }
+
+    /// 半透明材质采样桌面时必须先把渲染窗排除在捕获之外，避免把岛自身采进背景。
+    fn sync_capture_exclusion(&mut self) {
+        let hide =
+            self.stage.hide_policy().screenshot || self.stage.material() != VisualMaterial::Solid;
+        if hide != self.capture_excluded {
+            self.apply_screenshot_hide(hide);
+            self.capture_excluded = hide;
         }
     }
 
@@ -684,7 +696,10 @@ impl App {
                 Message::Input(Input::BeginNavigation) => self.begin_navigation(now)?,
                 Message::Input(Input::HidePolicy(policy, _)) => {
                     if policy != *self.stage.hide_policy() {
-                        self.apply_screenshot_hide(policy.screenshot);
+                        let hide =
+                            policy.screenshot || self.stage.material() != VisualMaterial::Solid;
+                        self.apply_screenshot_hide(hide);
+                        self.capture_excluded = hide;
                         self.sample_foreground(now, Some(policy));
                     }
                 }
@@ -1549,6 +1564,46 @@ impl App {
         )?)
     }
 
+    fn poll_backdrop(&mut self) -> bool {
+        if self.stage.material() == VisualMaterial::Solid {
+            if let Some(renderer) = &mut self.renderer {
+                renderer.poll_backdrop(false);
+            }
+            return false;
+        }
+        let active =
+            !self.display_off && self.windows_visible && !self.stage.frame().blobs.is_empty();
+        let changed = self
+            .renderer
+            .as_mut()
+            .is_some_and(|renderer| renderer.poll_backdrop(active));
+        if changed {
+            self.redraw = true;
+        }
+        changed
+    }
+
+    fn poll_backdrops(&mut self) -> bool {
+        let main = self.poll_backdrop();
+        let transient = self
+            .transient
+            .as_mut()
+            .is_some_and(|transient| transient.window.poll_backdrop());
+        main || transient
+    }
+
+    fn backdrop_wait(&self) -> Option<Duration> {
+        let active = |t: &Self| {
+            t.stage.material() != VisualMaterial::Solid
+                && !t.display_off
+                && t.windows_visible
+                && !t.stage.frame().blobs.is_empty()
+                && t.renderer.is_some()
+        };
+        (active(self) || self.transient.as_ref().is_some_and(|t| active(&t.window)))
+            .then_some(BACKDROP_POLL_INTERVAL)
+    }
+
     fn needs_windows(&self) -> bool {
         if self.stage.concealed() {
             self.windows_visible && !self.stage.is_settled()
@@ -1624,6 +1679,7 @@ impl App {
         let has_blobs = !self.stage.frame().blobs.is_empty();
         let show = self.needs_windows();
         let visibility_changed = show != self.windows_visible;
+        self.sync_capture_exclusion();
         if self.renderer.is_none() && has_blobs {
             self.create_renderer()?;
         }
@@ -1834,6 +1890,7 @@ fn run_app<F: FnMut(StageEvent)>(
         if !app.messages(&rx, start, &mut dispatch)? {
             break;
         }
+        app.poll_backdrops();
         if app
             .surfaces()
             .all(|w| w.stage.frame().blobs.is_empty() && w.stage.is_settled())
@@ -1965,6 +2022,13 @@ fn run_app<F: FnMut(StageEvent)>(
             app.burst = None;
             app.displayed = None;
             let deadline = app.input_deadline();
+            let backdrop = app
+                .backdrop_wait()
+                .map(|interval| start.elapsed() + interval);
+            let deadline = match (deadline, backdrop) {
+                (Some(input), Some(backdrop)) => Some(input.min(backdrop)),
+                (input, backdrop) => input.or(backdrop),
+            };
             #[cfg(any(test, debug_assertions, feature = "dev-tools"))]
             let deadline = deadline
                 .into_iter()
