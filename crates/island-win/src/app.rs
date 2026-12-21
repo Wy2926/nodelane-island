@@ -1571,8 +1571,9 @@ impl App {
             }
             return false;
         }
-        let active =
-            !self.display_off && self.windows_visible && !self.stage.frame().blobs.is_empty();
+        let active = self.display_on != Some(false)
+            && self.windows_visible
+            && !self.stage.frame().blobs.is_empty();
         let changed = self
             .renderer
             .as_mut()
@@ -1595,7 +1596,7 @@ impl App {
     fn backdrop_wait(&self) -> Option<Duration> {
         let active = |t: &Self| {
             t.stage.material() != VisualMaterial::Solid
-                && !t.display_off
+                && t.display_on != Some(false)
                 && t.windows_visible
                 && !t.stage.frame().blobs.is_empty()
                 && t.renderer.is_some()
