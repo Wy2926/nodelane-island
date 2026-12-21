@@ -171,39 +171,62 @@ float4 pixel(float4 position : SV_Position) : SV_Target {
             float3 glow = 0;
             float facing = saturate(dot(normalize(field.yz + 1e-4), normalize(float2(-0.45, -1.0))));
             if (style.y != 0) {
-                // 真实桌面透射：采样桌面帧做高斯模糊；玻璃另加边缘折射与轻微放大。
+                // 真实桌面透射：采样桌面帧做高斯模糊；玻璃另加边缘折射、色散与轻微放大。
                 float ui_scale = max(style.w * 0.01, 0.5);
-                float radius = (material == 1 ? 22.0 : 8.0) * ui_scale;
+                float radius = (material == 1 ? 26.0 : 5.5) * ui_scale;
                 float2 sample_px = position.xy;
+                float2 outward = normalize(field.yz + 1e-4);
+                float bend = 0.0;
                 if (material == 2) {
-                    float2 outward = normalize(field.yz + 1e-4);
-                    float depth = max(18.0 * ui_scale, 1.0);
+                    float depth = max(22.0 * ui_scale, 1.0);
                     float edge_t = saturate(-d / depth);
-                    float bend = (1.0 - edge_t) * (1.0 - edge_t);
-                    sample_px -= outward * (bend * 10.0 * ui_scale);
-                    sample_px -= nearest_p * 0.035;
+                    bend = (1.0 - edge_t) * (1.0 - edge_t);
+                    sample_px -= outward * (bend * 18.0 * ui_scale);
+                    sample_px -= nearest_p * 0.055;
                 }
                 float3 desktop = sample_backdrop(sample_px, radius);
+                if (material == 2) {
+                    // 边缘色散：红/蓝通道沿径向错开，形成轻微棱镜彩边。
+                    float2 uv = backdrop_map.xy + sample_px * backdrop_map.zw;
+                    float2 radial = normalize(nearest_p + 1e-4);
+                    float spread = (bend * 4.0 + 0.35) * ui_scale;
+                    float2 texel = backdrop_map.zw * spread;
+                    float3 fringe = float3(
+                        backdrop_tex.SampleLevel(backdrop_sampler, uv + radial * texel, 0.0).r,
+                        desktop.g,
+                        backdrop_tex.SampleLevel(backdrop_sampler, uv - radial * texel, 0.0).b
+                    );
+                    desktop = lerp(desktop, fringe, saturate(0.20 + 0.65 * bend));
+                }
+                float luma = dot(desktop, float3(0.2126, 0.7152, 0.0722));
+                // 亮桌面自动压暗保证白字可读；暗桌面保留更高透射率让玻璃明显。
+                float scrim = saturate((luma - 0.42) * 1.7) * 0.82;
                 if (material == 1) {
-                    float luma = dot(desktop, float3(0.2126, 0.7152, 0.0722));
-                    desktop = lerp(float3(luma, luma, luma), desktop, 1.28);
-                    float tint = lerp(0.76, 0.86, t);
-                    color = lerp(desktop, float3(0.045, 0.055, 0.078), tint);
-                    color += float3(0.62, 0.70, 0.82) * ((1 - t) * 0.035);
-                    float edge = saturate(1.0 - abs(d) / 2.0);
-                    glow = float3(0.72, 0.80, 0.92) * (edge * (0.14 + 0.20 * facing) * cover * opacity);
+                    desktop = lerp(float3(luma, luma, luma), desktop, 1.32);
+                    float base_tint = lerp(0.26, 0.38, t);
+                    float tint = scrim + base_tint * (1.0 - scrim);
+                    color = lerp(desktop, float3(0.045, 0.055, 0.075), tint);
+                    float grain = (frac(sin(dot(floor(position.xy), float2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.022;
+                    color += grain;
+                    color += float3(0.20, 0.22, 0.26) * (0.075 + 0.045 * (1 - t));
+                    float edge = saturate(1.0 - abs(d) / 3.0);
+                    glow = float3(0.74, 0.82, 0.94) * (edge * (0.18 + 0.26 * facing) * cover * opacity);
                 } else {
-                    float tint = lerp(0.68, 0.78, t);
-                    color = lerp(desktop, float3(0.035, 0.058, 0.100), tint);
+                    float base_tint = lerp(0.20, 0.32, t);
+                    float tint = scrim + base_tint * (1.0 - scrim);
+                    color = lerp(desktop, float3(0.030, 0.050, 0.090), tint);
+                    color += float3(0.62, 0.78, 1.0) * ((1 - t) * 0.060);
                     float diagonal = n.x * 0.75 + n.y * 0.66;
                     float b1 = (diagonal + 0.35) * 1.7;
                     float b2 = (diagonal - 0.55) * 2.4;
-                    float band = exp(-b1 * b1) * 0.075 + exp(-b2 * b2) * 0.035;
-                    color += float3(0.62, 0.78, 1.0) * band;
-                    float edge = saturate(1.0 - abs(d) / 2.5);
-                    glow = float3(0.70, 0.88, 1.0) * (edge * (0.20 + 0.36 * facing) * cover * opacity);
-                    float inner = saturate(1.0 - abs(d) / 5.0);
-                    color *= 1.0 - inner * 0.14 * t;
+                    float band = exp(-b1 * b1) * 0.115 + exp(-b2 * b2) * 0.055;
+                    color += float3(0.66, 0.82, 1.0) * band;
+                    float edge = saturate(1.0 - abs(d) / 4.0);
+                    float reverse = saturate(dot(outward, normalize(float2(0.55, 0.85))));
+                    glow = float3(0.76, 0.92, 1.0) * (edge * (0.26 + 0.48 * facing) * cover * opacity);
+                    glow += float3(0.58, 0.38, 1.0) * (edge * reverse * 0.20 * cover * opacity);
+                    float inner = saturate(1.0 - abs(d) / 6.0);
+                    color *= 1.0 - inner * 0.12 * t;
                 }
                 fill_alpha = 1.0;
             } else if (material == 1) {
