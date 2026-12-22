@@ -20,7 +20,7 @@ use windows::{
     core::{Interface, Result},
 };
 
-/// 表面角色：紧凑表面使用全局材质与桌面采样，分离展开卡使用宿主实色面板。
+/// 表面角色：纯黑外观下展开卡走宿主实色面板，其他材质与紧凑表面共用桌面采样。
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum SurfaceRole {

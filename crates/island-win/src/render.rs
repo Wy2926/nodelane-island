@@ -490,11 +490,8 @@ impl Renderer {
         let project = |x| desktop.map_or(local, |d| d.project(x, false));
         let frame = stage.frame();
         let material_active = stage.material() != VisualMaterial::Solid;
-        let is_panel =
-            |b: &island_core::scene::SceneBlob| b.floating && matches!(b.id, BlobId::Expanded(_));
-        // 桌面采样只服务需要材质的紧凑表面；仅剩实色面板时可停止采样并释放纹理。
-        let backdrop_active =
-            material_active && frame.blobs.iter().any(|b| !is_panel(b) && b.opacity > 0.);
+        // 亚克力与液态玻璃同时作用于紧凑表面与展开卡；纯黑材质不采样桌面。
+        let backdrop_active = material_active && frame.blobs.iter().any(|b| b.opacity > 0.);
         #[cfg(test)]
         {
             self.last_backdrop = (backdrop_active, None);
@@ -627,10 +624,8 @@ impl Renderer {
                 }
                 let raster = if c.raster_stable { visual } else { origin };
                 let mut constants = Constants::from_cluster(frame, c, scale, raster, stage);
-                let cluster_material = c.blobs().iter().any(|&j| !is_panel(&frame.blobs[j]));
                 let backdrop_view = if backdrop_active
                     && window_known
-                    && cluster_material
                     && let Some((ox, oy)) = s.offset
                 {
                     let canvas_origin = (window_rect.left as f32 + ox, window_rect.top as f32 + oy);
@@ -723,12 +718,8 @@ impl Renderer {
         std::mem::swap(&mut self.next, &mut self.order);
         if backdrop_active && window_known {
             let mut union: Option<RECT> = None;
-            // 捕获区只包围需要材质的紧凑 Blob；展开卡面板不进入桌面采样范围。
-            for b in frame
-                .blobs
-                .iter()
-                .filter(|b| !is_panel(b) && b.opacity > 0.)
-            {
+            // 捕获区包围所有可见的材质表面，包括亚克力/液态玻璃下的展开卡。
+            for b in frame.blobs.iter().filter(|b| b.opacity > 0.) {
                 let p = project(b.contour.center.x);
                 let r = b.contour.rect();
                 let left = window_rect.left as f32 + p.x as f32 + r.x * p.scale;

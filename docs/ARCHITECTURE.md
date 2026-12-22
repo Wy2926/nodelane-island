@@ -24,7 +24,7 @@
 crates/
   island-core/    纯逻辑，零 Windows 依赖，任何平台可 cargo test
                   Activity、Alert 与 Transient · Channel 策略 · Arbiter · View 树 · 布局 · 弹簧 ·
-                  场景差分与内容过渡 · 多 Blob 几何、分离展开（锚点胶囊 + 独立实色展开卡）与拖动脱离/融合 · 偏好值契约与校验
+                  场景差分与内容过渡 · 多 Blob 几何、分离展开（锚点胶囊 + 独立展开卡）与拖动脱离/融合 · 偏好值契约与校验
   island-script/  mlua + LuaJIT：插件包与安装记录、插件发现、Header 与 Channel 解析、每插件线程、
                   Lua 表 ↔ View / 偏好页转换、island.http、island.secrets、热重载、Safe Mode、island.h ABI
   island-win/     Win32 窗口 · DirectComposition · D3D11/D2D/DirectWrite 渲染 ·
@@ -96,10 +96,10 @@ flowchart LR
 D3D11 设备以 `D3D11_CREATE_DEVICE_BGRA_SUPPORT` 创建，使用 `DXGI_FORMAT_B8G8R8A8_UNORM` 与预乘 alpha（`DXGI_ALPHA_MODE_PREMULTIPLIED`）FLIP swapchain：
 
 1. **离屏内容（Direct2D + DirectWrite）**：将各 **Slot** 的 View 绘制到离屏预乘纹理。DirectWrite 复用排版，按当前字号绘制并对齐基线；换字单层淡入，滚动数位按行高错开。高斯模糊只用于非文字图元。
-2. **SDF 外形与合成（D3D11 像素着色器单次 pass）**。每簇绘制一个全屏三角形，解析评估至多 8 个 **Blob** 的 `L2` 胶囊、圆或 `L_n` 连续曲率超椭圆。正宽耦合边以 `smooth-min` 融合，已连接的 Blob 在深重叠处以零宽边取精确并集；展开卡与锚点不建立耦合，各自独立轮廓与阴影。没有耦合边的分量按 Z 序叠放。着色器按表面角色区分 Compact 材质与 Panel 实色面板（`#06080D`，跳过桌面采样，仅叠最大 `30%` 插件背景罩染），计算双层环境阴影与物理 `1px` 内切描边，将离屏内容纹理乘以实时 SDF 覆盖率后合成到 swapchain 后备缓冲。[ADR-0010](adr/0010-seamless-multi-segment-fusion.md)、[ADR-0017](adr/0017-detached-solid-expanded-panels.md)
+2. **SDF 外形与合成（D3D11 像素着色器单次 pass）**。每簇绘制一个全屏三角形，解析评估至多 8 个 **Blob** 的 `L2` 胶囊、圆或 `L_n` 连续曲率超椭圆。正宽耦合边以 `smooth-min` 融合，已连接的 Blob 在深重叠处以零宽边取精确并集；展开卡与锚点不建立耦合，各自独立轮廓与阴影。没有耦合边的分量按 Z 序叠放。着色器按表面角色与全局材质合成：纯黑外观下 Panel 走实色面板（`#06080D`，跳过桌面采样，仅叠最大 `30%` 插件背景罩染）；亚克力/液态玻璃下 Panel 与 Compact 共用同一材质透射、模糊、折射与桌面采样路径，插件背景作为主题层叠在材质之上。随后计算双层环境阴影与物理 `1px` 内切描边，将离屏内容纹理乘以实时 SDF 覆盖率后合成到 swapchain 后备缓冲。[ADR-0010](adr/0010-seamless-multi-segment-fusion.md)、[ADR-0017](adr/0017-detached-solid-expanded-panels.md)
 3. **提交**：渲染窗口带 `WS_EX_NOREDIRECTIONBITMAP`。每簇一条三缓冲 swapchain 挂在各自的 DirectComposition visual 上，尺寸为簇包围盒加出血区并按 64 物理像素分桶。[形变期间固定画布原点](adr/0010-seamless-multi-segment-fusion.md#渲染输入与持久化)，整簇平移只改 visual 的整像素偏移，静止的簇不提交。全屏三角形每帧覆盖整个后备缓冲，使用 `FLIP_DISCARD`，驱动明确拒绝此描述时回退到三缓冲 `FLIP_SEQUENTIAL`。
 
-全幅背景在展开卡正文下方单独合成，按所属展开卡的实时 SDF 裁剪并受 `30%` 背景罩染上限约束；胶囊主体背景在收起胶囊正文下方按胶囊实时轮廓裁剪。Panel 不进入桌面捕获包围盒。展开体收起时全幅背景停滚淡出；主体背景随胶囊可见性续帧或停滚。
+全幅背景在展开卡正文下方单独合成，按所属展开卡的实时 SDF 裁剪：纯黑外观下受 `30%` 背景罩染上限约束，亚克力/液态玻璃下叠在材质表面之上；胶囊主体背景在收起胶囊正文下方按胶囊实时轮廓裁剪。桌面捕获包围盒覆盖所有可见材质表面（包括展开卡）。展开体收起时全幅背景停滚淡出；主体背景随胶囊可见性续帧或停滚。
 
 GPU 设备丢失（`DXGI_ERROR_DEVICE_REMOVED/RESET/HUNG`）时整条管线重建，布局/弹簧状态来自 core，位图从 CPU 侧 `Arc<DecodedImage>` 重新上传，渲染层无独占状态。
 
@@ -142,7 +142,7 @@ core 的 Arbiter 根据发布内容、Channel 策略、Detached 分组、用户�
 
 - **Channel 策略**：插件在 Header 中声明 Channel 及其默认值，用户在 `config.toml` 中覆盖。Activity Channel 的常驻程度为 `always`、`on_demand` 或 `off`；Alert Channel 有打扰等级 `peek` / `banner` / `prominent`、`enabled` 和 `break_fullscreen`。
 - **锚点层**：Dock 以[单条连续胶囊](adr/0010-seamless-multi-segment-fusion.md)承载全部未脱离的可见单元。每条胶囊独立选择方向，超长时低 Priority 单元在原位收窄为 Minimal。`peek` 占临时首单元；侧边将它或悬停读数绘制为向内的横向 Compact，复用 `BlobId::Expanded(anchor)`，不占用仲裁器的展开位。`on_demand` Activity 活跃时自动占位，其余时间可临时唤出。按需保留更多入口，全空时为 Idle。
-- **展开层（全局最多一张展开卡）**：抢占顺序为 `prominent` > 用户展开（含更多和 Transient）> `banner`，同级 Alert 先进先出。所有 Activity、Transient 与 Alert 采用**分离展开**：单击某单元时锚点胶囊保持原紧凑布局与全部内容；独立实色展开卡对准**该单元主轴中心**在 `8 DIP` 净距外侧向工作区内展开，不建立耦合、不吸收锚点、不做跨 Blob 迁移或节点扣除；同一 Key 可在锚点与卡片各渲染一份。卡片不透明度低于 `0.65` 时不接收输入，锚点始终可交互，保护区覆盖锚点、卡片与连接走廊并外扩 `12 DIP`。所有 Alert 都以 Dock 为锚点。
+- **展开层（全局最多一张展开卡）**：抢占顺序为 `prominent` > 用户展开（含更多和 Transient）> `banner`，同级 Alert 先进先出。所有 Activity、Transient 与 Alert 采用**分离展开**：单击某单元时锚点胶囊保持原紧凑布局与全部内容；独立展开卡（纯黑外观为实色面板，亚克力/液态玻璃跟随全局材质）对准**该单元主轴中心**在 `8 DIP` 净距外侧向工作区内展开，不建立耦合、不吸收锚点、不做跨 Blob 迁移或节点扣除；同一 Key 可在锚点与卡片各渲染一份。卡片不透明度低于 `0.65` 时不接收输入，锚点始终可交互，保护区覆盖锚点、卡片与连接走廊并外扩 `12 DIP`。所有 Alert 都以 Dock 为锚点。
 - **Alert 时序**：同 `id` 原地更新，停留、排队与结束原因见 [ADR-0008](adr/0008-display-model-channels-attached-expansion.md#channel)。
 - **拖动与合体**：左键拖单元撕出 Activity，左键拖单单元 Detached Blob 直接平移。右键或 `Alt`+左键整条移动，静止右键打开菜单。以指针所在屏判断吸附。Dock 松手保存边和中心比例或任务栏侧别；Detached Blob 优先与 Dock 或另一静止 Detached Blob 按目标主轴合体，其次吸附，最后自由停放。Alert 不可拖动。几何与时序见视觉规格 2.6 节。
 - **Placement**：按停放顺序持久化每组的显示器标识、工作区归一化坐标 `(fx, fy)`、可选吸附边 `edge`、任务栏标记 `taskbar` 及其内部有序 `ActivityId` 列表，由持久化线程读写 `%LOCALAPPDATA%\Island\state\placement.toml`。每次松手或融合时立即写入一次，UI 线程只投递消息。无 `edge` 时自由停放；无屏幕标识或原屏离线时回退到主屏，接回原屏可恢复；合入 Dock 即清除其 Placement。

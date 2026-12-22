@@ -1549,7 +1549,93 @@ fn visual_materials_tint_translucent_surfaces_and_restore_solid() -> Result<()> 
 }
 
 #[test]
-fn detached_panel_is_material_invariant_and_ignores_backdrop_capture() -> Result<()> {
+fn detached_panel_follows_acrylic_and_glass_materials() -> Result<()> {
+    let views = || ActivityViews {
+        compact_leading: Some(View::canvas(4., 4., vec![])),
+        expanded: ExpandedViews {
+            size: ExpandedSize::Xl,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let (width, height) = (480u32, 260u32);
+    let mut split = vec![0u8; (width * height * 4) as usize];
+    for y in 0..height {
+        for x in 0..width {
+            let i = ((y * width + x) * 4) as usize;
+            if x < width / 2 {
+                split[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
+            } else {
+                split[i..i + 4].copy_from_slice(&[0, 0, 0, 255]);
+            }
+        }
+    }
+    let mut fallbacks = Vec::new();
+    for material in [
+        VisualMaterial::Solid,
+        VisualMaterial::Acrylic,
+        VisualMaterial::Glass,
+    ] {
+        let mut d = Desktop::new(1., false)?;
+        d.input(Input::VisualMaterial(material));
+        d.activity("panel", 1, views());
+        d.settle();
+        d.open();
+        d.settle();
+        let card = d.blob(BlobId::Expanded(Anchor::Dock)).contour.rect();
+        let fallback = d.capture(None)?;
+        let point = Point::new(card.x + 80., card.midpoint().y);
+        let fallback_px = d.pixel(&fallback, point);
+        let (active, capture) = d.gpu.backdrop_probe();
+        if material == VisualMaterial::Solid {
+            assert_eq!(fallback_px, panel_bgra());
+            assert!(!active && capture.is_none());
+        } else {
+            assert!(
+                fallback_px[3] < 255,
+                "{material:?} fallback should stay translucent: {fallback_px:?}"
+            );
+            assert!(active, "{material:?} should sample desktop for panel");
+            let capture = capture.expect("展开卡材质需要捕获区");
+            let cw = capture.right - capture.left;
+            let ch = capture.bottom - capture.top;
+            assert!(
+                cw >= (card.width + 144.) as i32 - 2,
+                "{material:?} capture={capture:?} card={card:?}"
+            );
+            assert!(
+                ch >= (card.height + 144.) as i32 - 2,
+                "{material:?} capture={capture:?} card={card:?}"
+            );
+            let rect = RECT {
+                left: card.x.floor() as i32,
+                top: card.y.floor() as i32,
+                right: card.right().ceil() as i32,
+                bottom: card.bottom().ceil() as i32,
+            };
+            d.gpu.set_test_backdrop(rect, width, height, &split);
+            let covered = d.capture(None)?;
+            let left = d.pixel(&covered, point);
+            let right = d.pixel(&covered, Point::new(card.right() - 80., card.midpoint().y));
+            assert_eq!(left[3], 255);
+            assert_eq!(right[3], 255);
+            let lum = |px: [u8; 4]| u32::from(px[0]) + u32::from(px[1]) + u32::from(px[2]);
+            assert!(
+                lum(left) > lum(right) + 20,
+                "{material:?} panel should follow split desktop: left={left:?} right={right:?}"
+            );
+        }
+        fallbacks.push((material, fallback_px));
+    }
+    assert_ne!(
+        fallbacks[1].1, fallbacks[2].1,
+        "玻璃与亚克力下展开卡应使用各自材质"
+    );
+    Ok(())
+}
+
+#[test]
+fn detached_panel_plugin_background_and_solid_wash_follow_materials() -> Result<()> {
     let views = |background: Option<View>| ActivityViews {
         compact_leading: Some(View::canvas(4., 4., vec![])),
         expanded: ExpandedViews {
@@ -1588,7 +1674,6 @@ fn detached_panel_is_material_invariant_and_ignores_backdrop_capture() -> Result
             }
         }
     }
-    let mut veils = Vec::new();
     for material in [
         VisualMaterial::Solid,
         VisualMaterial::Acrylic,
@@ -1601,16 +1686,6 @@ fn detached_panel_is_material_invariant_and_ignores_backdrop_capture() -> Result
         d.open();
         d.settle();
         let card = d.blob(BlobId::Expanded(Anchor::Dock)).contour.rect();
-        let fallback = d.capture(None)?;
-        let fallback_px = d.pixel(&fallback, Point::new(card.x + 80., card.midpoint().y));
-        let expected = wash(panel_bg);
-        assert_eq!(fallback_px[3], 255);
-        for (got, want) in fallback_px[..3].iter().zip(expected) {
-            assert!(
-                got.abs_diff(want) <= 2,
-                "{fallback_px:?} vs {expected:?} {material:?}"
-            );
-        }
         let rect = RECT {
             left: card.midpoint().x.floor() as i32 - 240,
             top: card.midpoint().y.floor() as i32 - 130,
@@ -1619,44 +1694,33 @@ fn detached_panel_is_material_invariant_and_ignores_backdrop_capture() -> Result
         };
         d.gpu.set_test_backdrop(rect, width, height, &split);
         let covered = d.capture(None)?;
-        let left = d.pixel(&covered, Point::new(card.x + 80., card.midpoint().y));
+        let point = Point::new(card.x + 80., card.midpoint().y);
         let right = d.pixel(&covered, Point::new(card.right() - 80., card.midpoint().y));
-        // Panel 路径完全不采样 backdrop：明暗分屏下左右一致且与无 backdrop 结果逐像素相同。
-        assert_eq!(left, right, "{material:?} panel must ignore split desktop");
-        assert_eq!(left, fallback_px, "{material:?} panel must ignore backdrop");
-        let gap = Point::new(card.midpoint().x, card.y - 4.);
-        assert!(
-            d.pixel(&covered, gap)[3] < 230,
-            "wash must clip to card contour"
-        );
-
-        // 去掉插件背景后，三种材质的面板底色逐像素完全一致。
-        d.activity("panel", 1, views(None));
-        d.settle();
-        let veil = d.capture(None)?;
-        for point in [
-            Point::new(card.x + 80., card.midpoint().y),
-            Point::new(card.right() - 80., card.midpoint().y),
-            Point::new(card.midpoint().x, card.y + 80.),
-        ] {
-            let px = d.pixel(&veil, point);
-            assert_eq!(px, panel_bgra(), "{material:?} at {point:?}");
-        }
-        let crop = |image: &Pixels| {
-            let mut pixels = Vec::new();
-            for y in (card.y as i32 + 32)..(card.bottom() as i32 - 32) {
-                for x in (card.x as i32 + 32)..(card.right() as i32 - 32) {
-                    pixels.push(pixel(image, x, y));
-                }
+        let left = d.pixel(&covered, point);
+        let (active, _) = d.gpu.backdrop_probe();
+        if material == VisualMaterial::Solid {
+            let expected = wash(panel_bg);
+            assert_eq!(left[3], 255);
+            for (got, want) in left[..3].iter().zip(expected) {
+                assert!(got.abs_diff(want) <= 2, "{left:?} vs {expected:?}");
             }
-            pixels
-        };
-        veils.push((material, crop(&veil)));
+            assert_eq!(left, right, "实色面板忽略桌面分屏");
+            assert!(!active);
+        } else {
+            // 玻璃/亚克力下插件主题背景完整显示，不被实色面板 30% 罩染压暗。
+            let expected = bgra(panel_bg);
+            assert_eq!(left[3], 255);
+            for (got, want) in left[..3].iter().zip(expected) {
+                assert!(
+                    got.abs_diff(want) <= 2,
+                    "{material:?} {left:?} vs {expected:?}"
+                );
+            }
+            assert_eq!(left, right, "{material:?} opaque background covers desktop");
+            assert!(active, "{material:?} still uses material surface");
+        }
     }
-    for (material, crop) in &veils[1..] {
-        assert_eq!(crop, &veils[0].1, "{material:?} should match Solid panel");
-    }
-    // 纯白插件背景最多罩染 30%，面板主体仍保持深色。
+    // 纯黑外观下纯白插件背景最多罩染 30%，保持深色可读。
     let mut d = Desktop::new(1., false)?;
     let white = View::canvas(
         480.,
@@ -1684,7 +1748,7 @@ fn detached_panel_is_material_invariant_and_ignores_backdrop_capture() -> Result
 }
 
 #[test]
-fn backdrop_sampling_tracks_compact_materials_and_excludes_detached_panels() -> Result<()> {
+fn backdrop_sampling_tracks_material_surfaces_including_detached_panels() -> Result<()> {
     use island_core::{
         activity::{
             Extent, HostCommand, TransientAnchor, TransientRoot, TransientSnapshot, TransientStart,
@@ -1692,35 +1756,51 @@ fn backdrop_sampling_tracks_compact_materials_and_excludes_detached_panels() -> 
         stage::Stage,
         view::Size,
     };
-    // 直达 Transient 只有实色展开卡，没有紧凑材质表面：暂停桌面采样且不预留捕获区。
-    let mut d = Desktop::new(1., false)?;
-    d.input(Input::VisualMaterial(VisualMaterial::Acrylic));
-    let mut main = Stage::new(VIEWPORT, false, d.gpu.layouts.clone());
-    let mut t = TransientSnapshot::new(ActivityId::new("test", "float"), ActivityViews::default());
-    t.initial = TransientStart::Expanded(1);
-    t.anchor = TransientAnchor::work_area(0.5, 0.5);
-    t.root = Some(Box::new(TransientRoot {
-        view: View::button(View::text("面板", TextStyle::Title)).key("go"),
-        width: Extent::Dip(300.),
-        height: Extent::Dip(160.),
-        min: Size::default(),
-        max: Size::new(400., 300.),
-    }));
-    main.handle(Input::Command(HostCommand::Transient(Box::new(t))), d.now);
-    assert!(main.sync_transient(&mut d.stage, Rect::default(), d.now));
-    d.settle();
-    assert!(
-        d.stage
-            .frame()
-            .blobs
-            .iter()
-            .all(|b| matches!(b.id, BlobId::Expanded(_)) && b.opacity > 0.)
-    );
-    d.capture(None)?;
-    let (active, capture) = d.gpu.backdrop_probe();
-    assert!(!active && capture.is_none());
+    // 直达 Transient 只有展开卡；亚克力/液态玻璃下仍须采样桌面并覆盖卡片外扩 72px。
+    for material in [VisualMaterial::Acrylic, VisualMaterial::Glass] {
+        let mut d = Desktop::new(1., false)?;
+        d.input(Input::VisualMaterial(material));
+        let mut main = Stage::new(VIEWPORT, false, d.gpu.layouts.clone());
+        main.handle(Input::VisualMaterial(material), d.now);
+        let mut t =
+            TransientSnapshot::new(ActivityId::new("test", "float"), ActivityViews::default());
+        t.initial = TransientStart::Expanded(1);
+        t.anchor = TransientAnchor::work_area(0.5, 0.5);
+        t.root = Some(Box::new(TransientRoot {
+            view: View::button(View::text("面板", TextStyle::Title)).key("go"),
+            width: Extent::Dip(300.),
+            height: Extent::Dip(160.),
+            min: Size::default(),
+            max: Size::new(400., 300.),
+        }));
+        main.handle(Input::Command(HostCommand::Transient(Box::new(t))), d.now);
+        assert!(main.sync_transient(&mut d.stage, Rect::default(), d.now));
+        d.settle();
+        assert!(
+            d.stage
+                .frame()
+                .blobs
+                .iter()
+                .all(|b| matches!(b.id, BlobId::Expanded(_)) && b.opacity > 0.)
+        );
+        let card = d.stage.frame().blobs[0].contour.rect();
+        d.capture(None)?;
+        let (active, capture) = d.gpu.backdrop_probe();
+        assert!(active, "{material:?} panel needs backdrop sampling");
+        let capture = capture.expect("展开卡材质需要捕获区");
+        let width = capture.right - capture.left;
+        let height = capture.bottom - capture.top;
+        assert!(
+            (width as f32 - (card.width + 144.)).abs() <= 3.,
+            "{material:?} capture={capture:?} card={card:?}"
+        );
+        assert!(
+            (height as f32 - (card.height + 144.)).abs() <= 3.,
+            "{material:?} capture={capture:?} card={card:?}"
+        );
+    }
 
-    // 紧凑锚点 + 展开卡：捕获区只包围锚点外扩 72px，不包含卡片范围。
+    // 紧凑锚点 + 展开卡：捕获区并集同时包含锚点与卡片。
     let mut d = Desktop::new(1., false)?;
     d.input(Input::VisualMaterial(VisualMaterial::Acrylic));
     d.activity(
@@ -1741,15 +1821,13 @@ fn backdrop_sampling_tracks_compact_materials_and_excludes_detached_panels() -> 
     d.capture(None)?;
     let (active, capture) = d.gpu.backdrop_probe();
     assert!(active);
-    let capture = capture.expect("紧凑锚点需要捕获区");
+    let capture = capture.expect("材质表面需要捕获区");
     let anchor = d.blob(BlobId::Anchor(Anchor::Dock)).contour.rect();
     let card = d.blob(BlobId::Expanded(Anchor::Dock)).contour.rect();
     let width = capture.right - capture.left;
     let height = capture.bottom - capture.top;
-    assert!((anchor.width + 144.) as i32 <= width + 2 && width <= (anchor.width + 146.) as i32);
-    assert!((anchor.height + 144.) as i32 <= height + 2);
-    assert!(width < card.width as i32, "capture={capture:?}");
-    assert!(height <= (anchor.height + 146.) as i32);
+    assert!(width >= (card.width.max(anchor.width) + 144.) as i32 - 2);
+    assert!(height >= (card.height + 144.) as i32 - 2);
 
     // 切回纯黑材质释放采样；再切回亚克力复用同一路径。
     d.input(Input::VisualMaterial(VisualMaterial::Solid));

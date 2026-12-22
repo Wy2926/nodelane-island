@@ -45,7 +45,7 @@ local compact = { leading = ui.hstack {
 } }
 ```
 
-宿主 0.3.0 起，`expanded.background` 可在四个 Slot 下方铺满画布，0.4.7 起也支持图像。它是叠在宿主实色展开卡面板之上的装饰罩染，最大权重 `30%`，不占排版空间，也不计入有效内容；正文与操作必须留在 Slot 中，不得依赖卡片透明或玻璃效果。宿主 0.4.10 起，顶层 `background` 也可铺满 Activity 所在的收起胶囊，见[主体背景](canvas.md#主体背景)。Activity 和 Transient 可在 M / L / XL 的 `bottom` 放置滚动正文。
+宿主 0.3.0 起，`expanded.background` 可在四个 Slot 下方铺满画布，0.4.7 起也支持图像。纯黑外观下它是叠在宿主实色面板之上的装饰罩染，最大权重 `30%`；亚克力/液态玻璃下作为插件主题层直接叠在全局材质之上。它不占排版空间，也不计入有效内容；正文与操作必须留在 Slot 中，不得依赖卡片透明或玻璃效果。宿主 0.4.10 起，顶层 `background` 也可铺满 Activity 所在的收起胶囊，见[主体背景](canvas.md#主体背景)。Activity 和 Transient 可在 M / L / XL 的 `bottom` 放置滚动正文。
 
 Alert 不能声明 `xl`。强提醒由宿主强制使用 XL，即使声明 `s`，此时 `bottom` 也可交互。切回 S 后，迟到的调整会被丢弃。
 

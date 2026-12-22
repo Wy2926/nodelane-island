@@ -167,8 +167,8 @@ float4 pixel(float4 position : SV_Position) : SV_Target {
         float ink_a = ink.a*cover;
         float3 decor_final = decor*(1-occupied);
         float decor_alpha = saturate(decor_a*(1-occupied));
-        if (role == ROLE_PANEL) {
-            // 分离展开卡：宿主实色面板，不读取 backdrop_tex，不做折射/模糊/光带。
+        if (role == ROLE_PANEL && style.x == 0) {
+            // 纯黑外观下的分离展开卡：宿主实色面板，不读取 backdrop_tex，不做折射/模糊/光带。
             float3 base_rgb = float3(0.023529, 0.031373, 0.050980); // #06080D
             float bg_a = saturate(decor_alpha);
             float wash_a = min(bg_a * WASH_MAX, WASH_MAX);
@@ -209,22 +209,25 @@ float4 pixel(float4 position : SV_Position) : SV_Target {
                         float depth = max(22.0 * ui_scale, 1.0);
                         float edge_t = saturate(-d / depth);
                         bend = (1.0 - edge_t) * (1.0 - edge_t);
-                        sample_px -= outward * (bend * 18.0 * ui_scale);
-                        sample_px -= nearest_p * 0.055;
+                        // 边缘聚焦折射：越靠近轮廓越向内弯折，形成凸透镜放大与流动感。
+                        sample_px -= outward * (bend * 15.0 * ui_scale);
+                        sample_px -= nearest_p * 0.035;
                     }
                     float3 desktop = sample_backdrop(sample_px, radius);
                     if (material == 2) {
                         // 边缘色散：红/蓝通道沿径向错开，形成轻微棱镜彩边。
                         float2 uv = backdrop_map.xy + sample_px * backdrop_map.zw;
-                        float2 radial = normalize(nearest_p + 1e-4);
-                        float spread = (bend * 4.0 + 0.35) * ui_scale;
+                        float2 radial = length(nearest_p) > 1e-3
+                            ? normalize(nearest_p)
+                            : float2(0.6, 0.8);
+                        float spread = (bend * 5.5 + 0.45) * ui_scale;
                         float2 texel = backdrop_map.zw * spread;
                         float3 fringe = float3(
                             backdrop_tex.SampleLevel(backdrop_sampler, uv + radial * texel, 0.0).r,
                             desktop.g,
                             backdrop_tex.SampleLevel(backdrop_sampler, uv - radial * texel, 0.0).b
                         );
-                        desktop = lerp(desktop, fringe, saturate(0.20 + 0.65 * bend));
+                        desktop = lerp(desktop, fringe, saturate(0.12 + 0.70 * bend));
                     }
                     float luma = dot(desktop, float3(0.2126, 0.7152, 0.0722));
                     // 亮桌面自动压暗保证白字可读；暗桌面保留更高透射率让玻璃明显。
@@ -240,21 +243,35 @@ float4 pixel(float4 position : SV_Position) : SV_Target {
                         float edge = saturate(1.0 - abs(d) / 3.0);
                         glow = float3(0.74, 0.82, 0.94) * (edge * (0.18 + 0.26 * facing) * cover * opacity);
                     } else {
-                        float base_tint = lerp(0.20, 0.32, t);
-                        float tint = scrim + base_tint * (1.0 - scrim);
-                        color = lerp(desktop, float3(0.030, 0.050, 0.090), tint);
-                        color += float3(0.62, 0.78, 1.0) * ((1 - t) * 0.060);
-                        float diagonal = n.x * 0.75 + n.y * 0.66;
-                        float b1 = (diagonal + 0.35) * 1.7;
-                        float b2 = (diagonal - 0.55) * 2.4;
-                        float band = exp(-b1 * b1) * 0.115 + exp(-b2 * b2) * 0.055;
-                        color += float3(0.66, 0.82, 1.0) * band;
-                        float edge = saturate(1.0 - abs(d) / 4.0);
+                        // 液态玻璃：更清澈的色彩透射、轻微提饱和与提亮度，亮桌面用自适应暗幕兜底。
+                        desktop = lerp(float3(luma, luma, luma), desktop, 1.18);
+                        desktop = saturate(desktop * 1.06 + 0.015);
+                        float glass_scrim = saturate((luma - 0.50) * 1.55) * 0.68;
+                        float base_tint = lerp(0.10, 0.20, t);
+                        float tint = glass_scrim + base_tint * (1.0 - glass_scrim);
+                        color = lerp(desktop, float3(0.022, 0.044, 0.090), tint);
+                        // 顶部冷色透光与底部轻微提亮，让厚度变化可见。
+                        color += float3(0.58, 0.78, 1.0) * ((1.0 - t) * 0.085);
+                        color += float3(0.35, 0.55, 0.85) * (t * 0.035);
+                        float diagonal = n.x * 0.72 + n.y * 0.69;
+                        float b1 = (diagonal + 0.40) * 1.55;
+                        float b2 = (diagonal - 0.62) * 2.6;
+                        float band = exp(-b1 * b1) * 0.075 + exp(-b2 * b2) * 0.040;
+                        color += float3(0.66, 0.84, 1.0) * band;
+                        float edge_px = abs(d);
+                        float rim_soft = exp(-edge_px / max(4.0 * ui_scale, 1.0));
+                        float rim_sharp = exp(-edge_px / max(1.35 * ui_scale, 1.0));
+                        float spec = pow(saturate(facing), 2.4);
                         float reverse = saturate(dot(outward, normalize(float2(0.55, 0.85))));
-                        glow = float3(0.76, 0.92, 1.0) * (edge * (0.26 + 0.48 * facing) * cover * opacity);
-                        glow += float3(0.58, 0.38, 1.0) * (edge * reverse * 0.20 * cover * opacity);
-                        float inner = saturate(1.0 - abs(d) / 6.0);
-                        color *= 1.0 - inner * 0.12 * t;
+                        glow = float3(0.72, 0.90, 1.0) * (rim_soft * (0.15 + 0.34 * spec) * cover * opacity);
+                        glow += float3(0.90, 0.97, 1.0) * (rim_sharp * (0.10 + 0.78 * spec) * cover * opacity);
+                        glow += float3(0.58, 0.40, 1.0) * (rim_soft * reverse * 0.28 * cover * opacity);
+                        // 沿上缘内侧的弧形高光与柔和的底部内阴影。
+                        float top_sheen = exp(-pow((d + 5.0 * ui_scale) / max(2.6 * ui_scale, 1.0), 2.0))
+                            * saturate(-n.y * 0.85 + 0.25) * saturate(0.25 + facing);
+                        color += float3(0.78, 0.90, 1.0) * (top_sheen * 0.16);
+                        float inner = saturate(1.0 - edge_px / max(9.0 * ui_scale, 1.0));
+                        color *= 1.0 - inner * (0.05 + 0.12 * t);
                     }
                     fill_alpha = 1.0;
                 } else if (material == 1) {
@@ -267,19 +284,29 @@ float4 pixel(float4 position : SV_Position) : SV_Target {
                     float edge = saturate(1.0 - abs(d) / 2.0);
                     glow = float3(0.72, 0.80, 0.92) * (edge * (0.14 + 0.20 * facing) * cover * opacity);
                 } else {
-                    // 采样不可用时的回退：冷色半透明底、对角高光带、左上亮边与右下内阴影。
-                    color = lerp(float3(0.060, 0.098, 0.165), float3(0.018, 0.032, 0.066), t);
-                    fill_alpha = lerp(0.84, 0.90, t);
-                    float diagonal = n.x * 0.75 + n.y * 0.66;
-                    float b1 = (diagonal + 0.35) * 1.7;
-                    float b2 = (diagonal - 0.55) * 2.4;
-                    float band = exp(-b1 * b1) * 0.11 + exp(-b2 * b2) * 0.045;
-                    color += float3(0.62, 0.78, 1.0) * band;
-                    fill_alpha = min(0.94, fill_alpha + band * 0.20);
-                    float edge = saturate(1.0 - abs(d) / 2.5);
-                    glow = float3(0.70, 0.88, 1.0) * (edge * (0.20 + 0.36 * facing) * cover * opacity);
-                    float inner = saturate(1.0 - abs(d) / 5.0);
-                    color *= 1.0 - inner * 0.18 * t;
+                    // 采样不可用时的回退：更清澈的冰蓝半透底、弧形上缘高光与棱镜亮边。
+                    float2 outward = normalize(field.yz + 1e-4);
+                    float edge_px = abs(d);
+                    color = lerp(float3(0.145, 0.205, 0.330), float3(0.032, 0.060, 0.125), t);
+                    fill_alpha = lerp(0.70, 0.80, t);
+                    float diagonal = n.x * 0.72 + n.y * 0.69;
+                    float b1 = (diagonal + 0.40) * 1.55;
+                    float b2 = (diagonal - 0.62) * 2.6;
+                    float band = exp(-b1 * b1) * 0.085 + exp(-b2 * b2) * 0.040;
+                    color += float3(0.66, 0.84, 1.0) * band;
+                    fill_alpha = min(0.86, fill_alpha + band * 0.10);
+                    float top_sheen = exp(-pow((d + 5.0 * ui_scale) / max(2.4 * ui_scale, 1.0), 2.0))
+                        * saturate(-n.y * 0.85 + 0.25) * saturate(0.3 + facing);
+                    color += float3(0.78, 0.90, 1.0) * (top_sheen * 0.17);
+                    float rim_soft = exp(-edge_px / max(3.6 * ui_scale, 1.0));
+                    float rim_sharp = exp(-edge_px / max(1.4 * ui_scale, 1.0));
+                    float spec = pow(saturate(facing), 2.2);
+                    float reverse = saturate(dot(outward, normalize(float2(0.55, 0.85))));
+                    glow = float3(0.72, 0.88, 1.0) * (rim_soft * (0.18 + 0.34 * spec) * cover * opacity);
+                    glow += float3(0.90, 0.97, 1.0) * (rim_sharp * (0.12 + 0.62 * spec) * cover * opacity);
+                    glow += float3(0.58, 0.42, 1.0) * (rim_soft * reverse * 0.22 * cover * opacity);
+                    float inner = saturate(1.0 - edge_px / max(8.0 * ui_scale, 1.0));
+                    color *= 1.0 - inner * (0.05 + 0.11 * t);
                 }
                 float fill_a = fill_alpha * cover * opacity;
                 // 插件全幅背景以预乘 Alpha 覆盖材质底色，再叠加边缘高光；不能与桌面透射相加。
