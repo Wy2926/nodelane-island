@@ -124,19 +124,26 @@ fn toggle_press_keeps_its_edge_until_the_pointer_moves_outside() {
 
 #[test]
 fn toggle_press_keeps_exact_pixel_centers_on_the_capsule_boundary() {
-    for (scale, x, y) in [(1.25, 1172., 117.), (1.5, 1182., 121.)] {
-        let screen = Rect::new(0., 0., 1920. / scale, 1080. / scale);
+    for (scale, monitor_px, xl) in [(1.5, 1920., false), (1.25, 1921., true)] {
+        let screen = Rect::new(0., 0., monitor_px / scale, 1080. / scale);
         let mut h = Host::new(false);
         h.input(Input::Viewport(Viewport {
             monitor: screen,
             work: screen,
         }));
-        h.upsert(reminder(View::toggle(false, None)));
+        let mut a = reminder(View::toggle(false, None));
+        if xl {
+            a.views.expanded.size = island_core::activity::ExpandedSize::Xl;
+        }
+        h.upsert(a);
         h.ticks(180);
         h.click(h.center(Anchor::Dock));
         h.ticks(180);
-        // Win32 按像素中心换算 DIP，这两点分别恰好落在右端盖和上边界。
-        let p = Point::new((x + 0.5) / scale, (y + 0.5) / scale);
+        // 取展开卡内开关右边缘/上边缘内侧各半物理像素的像素中心，
+        // 验证 Win32 像素中心换算 DIP 后命中不抖动。
+        let (r, _) = sample(&h);
+        let px = ((r.right() * scale - 0.5).floor() + 0.5) / scale;
+        let p = Point::new(px, r.midpoint().y);
         assert_eq!(h.stage.hit_test(p).unwrap().toggle, Some(true));
         h.input(left_down(p));
         for frame in 1..=60 {

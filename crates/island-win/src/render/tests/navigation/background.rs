@@ -10,6 +10,24 @@ const BASE: Color = Color::rgb(0x134d71);
 const LIGHT: Color = Color::rgb(0x58cef8);
 const SHADE: Color = Color::rgba(0x00000080);
 
+/// Panel 背景罩染：`base * 0.7 + bg * 0.3`（输入为预乘 BGRA）。
+fn wash(color: [u8; 4]) -> [u8; 4] {
+    let base = panel_bgra();
+    std::array::from_fn(|i| {
+        ((f32::from(base[i]) * 0.7 + f32::from(color[i]) * 0.3).round()).clamp(0., 255.) as u8
+    })
+}
+
+fn contains_washed(image: &Pixels, color: [u8; 4]) -> bool {
+    let target = wash(color);
+    image
+        .bgra
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|p| p.iter().zip(target).all(|(&a, b)| a.abs_diff(b) <= 1))
+}
+
 fn fill(rect: Rect, color: Color) -> CanvasOp {
     CanvasOp::Rect {
         rect,
@@ -73,26 +91,31 @@ fn background_readback() -> Result<()> {
     d.open();
     d.settle();
     let before = d.capture(None)?;
-    assert_eq!(layers(&d).count, 1);
+    // 分离展开：锚点与卡片各自成组，无背景层时两层内容。
+    assert_eq!(layers(&d).count, 2);
     let replace = |d: &mut Desktop, background| {
         d.activity("music", 1, views(background));
         d.settle();
         d.capture(None)
     };
     let full = replace(&mut d, Some(solid(1.)))?;
-    assert_eq!(layers(&d).count, 2);
+    assert_eq!(layers(&d).count, 3);
     let r = d.blob(CARD).contour.rect();
     assert_eq!(r.width, work.width - 32.);
     let at = |x, y| Point::new(r.x + x * r.width, r.y + y * r.height);
     let x = (at(0.2, 0.).x * scale) as i32;
     let top = (r.y * scale).round() as i32;
     assert_eq!(pixel(&full, x, top), pixel(&before, x, top));
-    near(pixel(&full, x, top + 1), bgra(BASE));
-    near(d.pixel(&full, at(0.5, 0.94)), bgra(BASE));
+    near(pixel(&full, x, top + 1), wash(bgra(BASE)));
+    near(d.pixel(&full, at(0.5, 0.94)), wash(bgra(BASE)));
+    // 插件背景只在卡片轮廓内罩染，不溢出到锚点或间隙。
+    let anchor = d.blob(BlobId::Anchor(Anchor::Dock)).contour.rect();
     near(
-        d.pixel(&full, Point::new(r.midpoint().x, r.y - 3.)),
+        d.pixel(&full, Point::new(anchor.x + 4., anchor.midpoint().y)),
         bgra(Color::ISLAND_BG),
     );
+    let gap = Point::new(r.midpoint().x, anchor.bottom() + 4.);
+    assert!(d.pixel(&full, gap)[3] < 230);
     let original = before.bgra.as_chunks::<4>().0;
     let white = bgra(Color::TEXT_PRIMARY);
     assert!(original.contains(&white));
@@ -106,10 +129,10 @@ fn background_readback() -> Result<()> {
     assert!(replace(&mut d, None)?.bgra == before.bgra);
     d.input(Input::ReducedMotion(true));
     let reduced = replace(&mut d, Some(animated()))?;
-    near(d.pixel(&reduced, at(0.15, 0.75)), bgra(LIGHT));
+    near(d.pixel(&reduced, at(0.15, 0.75)), wash(bgra(LIGHT)));
     near(
         d.pixel(&reduced, at(0.15, 0.25)),
-        over(bgra(LIGHT), SHADE, 1.),
+        wash(over(bgra(LIGHT), SHADE, 1.)),
     );
     assert_idle(&mut d)?;
 
@@ -118,8 +141,8 @@ fn background_readback() -> Result<()> {
         d.advance(Duration::from_millis(20));
     }
     let moving = d.capture(None)?;
-    near(d.pixel(&moving, at(0.15, 0.75)), bgra(BASE));
-    near(d.pixel(&moving, at(0.4, 0.75)), bgra(LIGHT));
+    near(d.pixel(&moving, at(0.15, 0.75)), wash(bgra(BASE)));
+    near(d.pixel(&moving, at(0.4, 0.75)), wash(bgra(LIGHT)));
     let (presents, commits) = (d.gpu.presents, d.gpu.draw_commits);
     let texture = layers(&d).view.clone();
     for _ in 0..8 {
@@ -209,8 +232,8 @@ fn image_background_covers_the_contour_below_canvas_and_foreground() -> Result<(
                 (actual.width, actual.height),
                 (expected.width, expected.height)
             );
-            assert!(actual.bgra.as_chunks::<4>().0.contains(&bgra(BASE)));
-            // 比较全帧，覆盖裁剪、描边、液桥、文字和压暗层次序。
+            assert!(contains_washed(&actual, bgra(BASE)));
+            // 比较全帧，覆盖裁剪、描边、浮卡、文字和压暗层次序。
             for (&a, &b) in actual.bgra.iter().zip(expected.bgra.iter()) {
                 assert!(a.abs_diff(b) <= 1, "{scale}× mixed={mixed}: {a} vs {b}");
             }
@@ -235,7 +258,7 @@ fn background_preview_skips_overflowing_transforms_and_freezes_scroll() -> Resul
         assert!(render(Some(solid(side)))?.bgra == empty.bgra);
     }
     let first = render(Some(animated()))?;
-    assert!(first.bgra.as_chunks::<4>().0.contains(&bgra(LIGHT)));
+    assert!(contains_washed(&first, bgra(LIGHT)));
     assert!(first.bgra == render(Some(animated()))?.bgra);
     Ok(())
 }

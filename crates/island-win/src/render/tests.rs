@@ -12,7 +12,6 @@ use island_core::{
 };
 use windows::{
     Win32::{
-        Foundation::RECT,
         Graphics::{DirectWrite::*, Dwm::DwmFlush, Dxgi::Common::*},
         UI::WindowsAndMessaging::{GetWindowRect, WS_EX_LAYERED, WS_EX_TRANSPARENT},
     },
@@ -34,6 +33,26 @@ const VIEWPORT: Viewport = {
 
 fn bgra(color: Color) -> [u8; 4] {
     [color.b, color.g, color.r, color.a]
+}
+
+/// 分离展开卡的宿主实色面板底色 `#06080D`（BGRA）。
+const PANEL_BG: Color = Color::rgb(0x06080D);
+
+fn panel_bgra() -> [u8; 4] {
+    bgra(PANEL_BG)
+}
+
+/// 将 sRGB 颜色按 alpha 覆盖到分离展开卡的 `#06080D` 面板底色上（返回 BGRA）。
+fn over_panel(color: Color, coverage: f32) -> [u8; 4] {
+    let base = panel_bgra();
+    let alpha = f32::from(color.a) / 255. * coverage;
+    let ink = [color.b, color.g, color.r];
+    [
+        (f32::from(ink[0]) * alpha + f32::from(base[0]) * (1. - alpha)).round() as u8,
+        (f32::from(ink[1]) * alpha + f32::from(base[1]) * (1. - alpha)).round() as u8,
+        (f32::from(ink[2]) * alpha + f32::from(base[2]) * (1. - alpha)).round() as u8,
+        255,
+    ]
 }
 
 struct Desktop {
@@ -363,7 +382,7 @@ fn sdf_discards_stats_ink_painted_outside_the_idle_blob() -> Result<()> {
 }
 
 #[test]
-fn attached_expansion_couples_its_anchor_and_reduced_motion_paints_in_z_order() -> Result<()> {
+fn detached_expansion_keeps_the_anchor_visible_and_paints_the_card_below() -> Result<()> {
     let red = View::canvas(
         24.,
         16.,
@@ -384,7 +403,7 @@ fn attached_expansion_couples_its_anchor_and_reduced_motion_paints_in_z_order() 
             },
         );
         d.settle();
-        let original = d.capture(None)?;
+        let anchor_before = d.blob(BlobId::Anchor(Anchor::Dock)).contour.rect();
         let mut ink = None;
         d.stage.draw_commands(|c| {
             if matches!(c.paint, Paint::Canvas(_)) {
@@ -392,36 +411,48 @@ fn attached_expansion_couples_its_anchor_and_reduced_motion_paints_in_z_order() 
             }
         });
         let ink = ink.unwrap();
-        assert_eq!(d.pixel(&original, ink), [0, 0, 255, 255]);
+        let before = d.capture(None)?;
+        assert_eq!(d.pixel(&before, ink), [0, 0, 255, 255]);
         d.open();
         d.advance(Duration::from_millis(1));
         if reduced {
             d.input(Input::ReducedMotion(true));
-            let upper = d.blob(BlobId::Expanded(Anchor::Dock)).contour;
-            assert!(upper.sdf(ink) < -2.);
-            let image = d.capture(None)?;
-            assert_eq!(
-                d.pixel(&image, ink),
-                [0, 0, 0, 255],
-                "upper opaque body covers lower Canvas"
-            );
         }
         d.settle();
         let image = d.capture(None)?;
         let a = d.blob(BlobId::Anchor(Anchor::Dock)).contour;
         let b = d.blob(BlobId::Expanded(Anchor::Dock)).contour;
+        let (blobs, couplings_empty) = {
+            let cluster = &d.stage.frame().clusters[0];
+            (cluster.blobs().len(), cluster.couplings().is_empty())
+        };
+        assert_eq!(blobs, 2);
+        assert!(couplings_empty);
+        // 分离展开：锚点矩形不变，展开卡独立位于外侧 8 DIP，二者各自成组。
+        assert_eq!(a.rect(), anchor_before);
+        near_gap(b.rect().y - a.rect().bottom(), 8.);
+        assert_eq!(b.rect().width, 380.);
+        assert!((b.center.x - a.center.x).abs() < 0.01);
+        assert_eq!(
+            d.gpu.pool[d.gpu.order[0]].last.unwrap().groups,
+            2,
+            "anchor and detached card must be rasterized as independent groups"
+        );
         let gap = Point::new(a.center.x, (a.rect().bottom() + b.rect().y) * 0.5);
         assert!(a.sdf(gap) > 0. && b.sdf(gap) > 0.);
-        let cluster = &d.stage.frame().clusters[0];
-        assert_eq!(cluster.blobs().len(), 2);
-        let alpha = d.pixel(&image, gap)[3];
-        if reduced {
-            assert!(cluster.couplings().is_empty() && alpha < 230);
-        } else {
-            assert!(cluster.couplings().iter().any(|e| e.k > 0.) && alpha > 245);
-        }
+        assert!(d.pixel(&image, gap)[3] < 230);
+        // 锚点内容仍保持可见，不被卡片覆盖。
+        assert_eq!(d.pixel(&image, ink), [0, 0, 255, 255]);
+        assert_eq!(d.pixel(&image, b.center), [13, 8, 6, 255]);
     }
     Ok(())
+}
+
+fn near_gap(actual: f32, expected: f32) {
+    assert!(
+        (actual - expected).abs() < 0.01,
+        "gap {actual} != {expected}"
+    );
 }
 
 #[test]
@@ -489,20 +520,14 @@ fn a_static_cluster_skips_present_while_another_cluster_animates() -> Result<()>
     assert_eq!(d.gpu.pool[index].presents, baseline);
     assert!(d.gpu.presents > total);
     d.input(Input::OutsideDown);
-    let mut deferred = false;
     for _ in 0..180 {
         if !d.advance(Duration::from_millis(7)) {
             continue;
         }
         d.gpu.draw(&d.stage, None)?;
-        let ci = d.gpu.order.iter().position(|&i| i == primary).unwrap();
-        let c = &d.stage.frame().clusters[ci];
-        if !c.settled && c.bucket(1.).1 < expanded.1 {
-            assert!(d.gpu.pool[primary].size.1 >= expanded.1);
-            deferred = true;
-        }
+        assert_eq!(d.gpu.pool[index].presents, baseline);
     }
-    assert!(deferred && d.stage.is_settled());
+    assert!(d.stage.is_settled());
     assert_eq!(d.gpu.pool[primary].size, initial);
     assert_eq!(d.gpu.pool[index].presents, baseline);
     let before = d.gpu.presents;

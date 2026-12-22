@@ -73,15 +73,15 @@ impl Shape {
             bounds[i] = client_rect(d, r);
             left = left.max(r.x + c.blob.radius);
             right = right.min(r.right() - c.blob.radius);
-            // 只放开任务栏内胶囊本体的实测空隙，液桥和展开体仍裁到工作区。
+            // 只放开任务栏内胶囊本体的实测空隙，展开卡、间隙与拖动液桥仍裁到工作区。
             let mut projection = d;
             if let Some(slot) = slot {
                 projection.clip = Some(client_rect(d, slot));
             }
             contour_rows(projection, c, rows);
         }
-        // 锚点与展开体的平直段有公共横坐标时，每行的各距离场及 smooth-min
-        // 都从该处向两侧单调递增，可以二分找边界，避免逐帧逐像素算整片液桥。
+        // 同一簇内可交互 Blob 的平直段有公共横坐标时，每行的各距离场及 smooth-min
+        // 都从该处向两侧单调递增，可以二分找边界，避免逐帧逐像素铺满整片轮廓。
         let axis = (left <= right).then(|| left.midpoint(right));
         // A fold adds interior only where both previous fields are within k of
         // their contour. Bound that patch, then use the same component SDF as Stage.

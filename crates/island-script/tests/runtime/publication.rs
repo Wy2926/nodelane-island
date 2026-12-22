@@ -529,6 +529,8 @@ fn transient_single_line_editor_keeps_its_document_and_revokes_late_submits() {
     child.advance(0., now);
     let (cmd, _) = child.editor_view().unwrap();
     let editor_y = cmd.rect.y;
+    let top0 = child.frame().blobs[0].contour.rect().y;
+    let editor_offset = editor_y - top0;
     let edit = |kind| TextEdit {
         id: id.clone(),
         node: cmd.node.clone(),
@@ -553,14 +555,18 @@ fn transient_single_line_editor_keeps_its_document_and_revokes_late_submits() {
         child.editor_view().unwrap().0.path.children.as_ref(),
         &[0, 1]
     );
-    // 展开途中就收到首个搜索结果，输入框与上沿都不应随高度移动。
+    // 展开途中就收到首个搜索结果：编辑框随浮卡整体入场、在卡片内位置不变，动画结束后上沿落在固定目标。
     for i in 1..=90 {
         child.advance(0.016, Duration::from_millis(i * 16));
-        let top = child.frame().blobs[0].contour.rect().y;
-        assert!((top - 184.).abs() < 0.01, "top={top}");
         let y = child.editor_view().unwrap().0.rect.y;
-        assert!((y - editor_y).abs() < 0.01, "editor: {editor_y} -> {y}");
+        let top = child.frame().blobs[0].contour.rect().y;
+        assert!(
+            (y - top - editor_offset).abs() < 0.01,
+            "editor: {y} vs top {top}"
+        );
     }
+    let top = child.frame().blobs[0].contour.rect().y;
+    assert!((top - 184.).abs() < 0.01, "top={top}");
     assert!(host.route(StageEvent::TextEditor(next_item)));
     assert_eq!(activity(&host).id.id.as_ref(), "next:记");
     assert!(host.route(StageEvent::TextEditor(submit.clone())));

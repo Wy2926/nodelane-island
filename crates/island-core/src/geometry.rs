@@ -390,44 +390,44 @@ impl Viewport {
             .map_or(center, |edge| edge.place(self, center, size).midpoint())
     }
 
-    // 沿锚点主轴至少重叠一个端盖直径，以便液桥连续。
+    // 沿锚点主轴至少重叠一个端盖直径，保持附着对齐与轮廓连续。
     fn align_attachment(start: f32, span: f32, center: f32, length: f32) -> f32 {
         let overlap = 34.0f32.min(span).min(length);
         (center - length * 0.5).clamp(start - (length - overlap), start + (span - overlap))
     }
 
-    // 侧边只改变附着方向，展开体和更多行内部仍按正常阅读方向布局。
-    pub(crate) fn side_rect(
-        self,
-        anchor: Rect,
-        cy: f32,
-        size: Size,
-        left: bool,
-        absorbed: bool,
-    ) -> Rect {
-        let x = match (left, absorbed) {
-            (true, true) => anchor.x,
-            (false, true) => anchor.right() - size.width,
-            (true, false) => anchor.right() + 6.,
-            (false, false) => anchor.x - 6. - size.width,
+    // 侧边只改变附着方向，展开卡和更多行内部仍按正常阅读方向布局。
+    fn side_rect_gap(self, anchor: Rect, cy: f32, size: Size, left: bool, gap: f32) -> Rect {
+        let x = if left {
+            anchor.right() + gap
+        } else {
+            anchor.x - gap - size.width
         };
         let y = Self::align_attachment(anchor.y, anchor.height, cy, size.height);
         self.fit_rect(x, y, size)
     }
 
-    pub fn attached_rect(self, anchor: Rect, cx: f32, size: Size, absorbed: bool) -> Rect {
+    /// 侧边读数等紧凑附着体的净距为 6 DIP。
+    pub(crate) fn side_rect(self, anchor: Rect, cy: f32, size: Size, left: bool) -> Rect {
+        self.side_rect_gap(anchor, cy, size, left, 6.)
+    }
+
+    /// 分离展开卡：与锚点留固定 8 DIP 净距，不画液桥。
+    pub(crate) fn floating_side_rect(self, anchor: Rect, cy: f32, size: Size, left: bool) -> Rect {
+        self.side_rect_gap(anchor, cy, size, left, 8.)
+    }
+
+    fn attached_rect_gap(self, anchor: Rect, cx: f32, size: Size, gap: f32) -> Rect {
         let x = Self::align_attachment(anchor.x, anchor.width, cx, size.width);
         if anchor.y >= self.work.bottom() {
-            // 任务栏内的锚点已留出液桥间距，正文贴工作区下沿，不能再多扣 8 DIP。
+            // 任务栏内的锚点已靠工作区下沿，卡片保持 8 DIP 净距并限制在工作区内。
             let mut rect = self.fit_rect(x, self.work.bottom(), size);
-            rect.y = self.work.bottom().min(anchor.y - 6.) - size.height;
+            rect.y = self.work.bottom().min(anchor.y - gap) - size.height;
             return rect;
         }
-        let below = anchor.bottom() + 6.;
-        let y = if absorbed {
-            anchor.y
-        } else if below + size.height > self.work.bottom() - 8. {
-            anchor.y - 6. - size.height
+        let below = anchor.bottom() + gap;
+        let y = if below + size.height > self.work.bottom() - 8. {
+            anchor.y - gap - size.height
         } else {
             below
         };
@@ -436,6 +436,16 @@ impl Viewport {
             rect.y = y.max(self.monitor.y);
         }
         rect
+    }
+
+    /// 更多/预览等紧凑附着体的净距为 6 DIP。
+    pub fn attached_rect(self, anchor: Rect, cx: f32, size: Size) -> Rect {
+        self.attached_rect_gap(anchor, cx, size, 6.)
+    }
+
+    /// 分离展开卡：与锚点留固定 8 DIP 净距，不画液桥。
+    pub(crate) fn floating_rect(self, anchor: Rect, cx: f32, size: Size) -> Rect {
+        self.attached_rect_gap(anchor, cx, size, 8.)
     }
 
     pub(crate) fn fit_rect(self, x: f32, y: f32, size: Size) -> Rect {

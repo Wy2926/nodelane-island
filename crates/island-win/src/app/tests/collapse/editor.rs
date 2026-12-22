@@ -112,6 +112,10 @@ fn transient_editor_takes_input_only_after_show_and_returns_focus_on_escape() ->
         w.advance(0., now)?;
         w.draw(false, now)?;
         app.sync_hook(now)?;
+        let w = &mut app.transient.as_mut().unwrap().window;
+        settle(&mut w.stage, &mut now);
+        w.draw(false, now)?;
+        app.sync_hook(now)?;
         let w = transient::window(app);
         let h = w.editor.as_ref().unwrap().hwnd();
         let editor_top = || -> Result<_, Error> {
@@ -557,7 +561,7 @@ fn editor_owns_child_focus_and_commits_once_on_blur() -> Result<(), Error> {
 }
 
 #[test]
-fn editor_keeps_draft_selection_and_undo_while_migration_covers_it() -> Result<(), Error> {
+fn editor_keeps_draft_selection_and_undo_while_the_detached_card_retargets() -> Result<(), Error> {
     fixture(|app, rx, _| {
         let mut now = Duration::ZERO;
         let mut note = note(
@@ -603,7 +607,7 @@ fn editor_keeps_draft_selection_and_undo_while_migration_covers_it() -> Result<(
             SendMessageW(h, EM_SETSEL, Some(WPARAM(1)), Some(LPARAM(3)));
         }
 
-        // 底部 Dock 的图标迁入顶行时穿过正文，不能把临时遮挡当作文档退场。
+        // 展开卡从 M 重排到 L 且正文恢复不透明时，原位编辑框保持同一句柄与草稿。
         let Input::Command(HostCommand::Upsert(a)) = &mut note else {
             unreachable!()
         };
@@ -612,7 +616,7 @@ fn editor_keeps_draft_selection_and_undo_while_migration_covers_it() -> Result<(
         a.views.expanded.bottom.as_mut().unwrap().common.opacity = 1.;
         app.stage.handle(note, now);
         app.sync_hook(now)?;
-        assert_eq!(alpha()?, 0);
+        assert_eq!(app.editor.as_ref().unwrap().hwnd(), h);
         for _ in 0..180 {
             now += Duration::from_millis(7);
             if !app.advance(0.007, now)? {

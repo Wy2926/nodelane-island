@@ -20,6 +20,15 @@ use windows::{
     core::{Interface, Result},
 };
 
+/// 表面角色：紧凑表面使用全局材质与桌面采样，分离展开卡使用宿主实色面板。
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum SurfaceRole {
+    #[default]
+    Compact = 0,
+    Panel = 1,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct Blob {
@@ -34,6 +43,8 @@ pub(super) struct Blob {
     key: [f32; 3],
     contact: [f32; 3],
     pub background: u32,
+    role: SurfaceRole,
+    pad: [u32; 3],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -71,7 +82,7 @@ pub(super) struct Constants {
     /// x: VisualMaterial 索引；y: 是否有真实桌面纹理；z: 桌面帧代次；w: 缩放 ×100。
     style: [u32; 4],
 }
-const _: () = assert!(size_of::<Constants>() == 32 + 8 * 80 + 7 * 16 + 32);
+const _: () = assert!(size_of::<Constants>() == 32 + 8 * 96 + 7 * 16 + 32);
 
 impl Constants {
     pub fn from_cluster(
@@ -83,7 +94,12 @@ impl Constants {
     ) -> Self {
         let mut result = Self {
             count: c.blobs().len() as u32,
-            style: [stage.material().index(), 0, 0, 0],
+            style: [
+                stage.material().index(),
+                0,
+                0,
+                (scale * 100.).round().max(1.) as u32,
+            ],
             ..Default::default()
         };
         // An explicit edge joins the silhouettes even when its smoothing width is zero.
@@ -144,6 +160,12 @@ impl Constants {
                 key: shadow(b.shadows.key),
                 contact: shadow(b.shadows.contact),
                 background,
+                role: if b.floating && matches!(b.id, BlobId::Expanded(_)) {
+                    SurfaceRole::Panel
+                } else {
+                    SurfaceRole::Compact
+                },
+                pad: [0; 3],
             };
         }
         for (slot, e) in result.edges.iter_mut().zip(c.folds()) {

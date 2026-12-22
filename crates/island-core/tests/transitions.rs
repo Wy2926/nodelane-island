@@ -263,7 +263,7 @@ fn instant_text_leaves_a_later_opacity_change_in_flight() {
 }
 
 #[test]
-fn instant_text_keeps_the_entry_fade_and_live_migration() {
+fn instant_text_keeps_the_entry_fade_and_does_not_restart_the_card_animation() {
     let mut h = Host::new(false);
     let views = ActivityViews {
         compact_trailing: Some(View::symbol("Clock")),
@@ -284,15 +284,31 @@ fn instant_text_keeps_the_entry_fade_and_live_migration() {
     h.settle();
     h.open();
     h.tick(75);
-    let before = &h.samples("value")[0];
+    let card = |h: &Host| {
+        h.samples("value")
+            .into_iter()
+            .find(|s| matches!(s.blob, BlobId::Expanded(_)))
+            .expect("detached card value")
+    };
+    let before = card(&h);
     h.update("a", "3", Transition::Instant);
     let after = h.samples("value");
-    assert_eq!(after.len(), 1);
-    assert_eq!(after[0].text, "3");
-    assert_eq!(after[0].rect, before.rect);
-    near(after[0].scale, before.scale);
+    // 分离展开：锚点与卡片各自保留同 Key 读数，Instant 换字不重启动画。
+    assert_eq!(after.len(), 2);
+    let updated = card(&h);
+    assert_eq!(updated.text, "3");
+    assert_eq!(updated.rect, before.rect);
+    near(updated.scale, before.scale);
+    assert_eq!(
+        after
+            .iter()
+            .find(|s| s.blob == BlobId::Anchor(Anchor::Dock))
+            .unwrap()
+            .text,
+        "3"
+    );
     assert!(h.tick(10));
-    assert_ne!(h.samples("value")[0].rect, before.rect);
+    assert_ne!(card(&h).rect, before.rect);
 }
 
 #[test]
@@ -470,11 +486,13 @@ fn reduced_button_press_uses_the_micro_spring_without_scaling_its_child() {
     h.tick(10);
     assert!(h.samples("action")[0].rect.width < button.width);
     h.input(Input::ReducedMotion(true));
-    assert_eq!(h.samples("action")[0].rect, button);
+    let back = h.samples("action")[0].rect;
+    assert_eq!((back.width, back.height), (button.width, button.height));
+    near(back.x, button.x);
 }
 
 #[test]
-fn the_new_title_waits_for_the_migrating_mark_to_clear_its_slot() {
+fn detached_title_and_mark_render_independently_in_the_card() {
     for (compact, leading) in [
         (
             View::text("T", TextStyle::Title),
@@ -496,14 +514,37 @@ fn the_new_title_waits_for_the_migrating_mark_to_clear_its_slot() {
         h.input(snapshot("a", 0, None, views));
         h.settle();
         h.open();
+        let mut seen_title = false;
         for _ in 0..50 {
             h.tick(8);
-            let mark = h.samples("mark")[0].rect;
-            if let Some(title) = h.samples("title").first() {
-                assert!(title.rect.x >= mark.right() + 4., "t={}", h.now);
+            let expanded = |key: &str| {
+                h.samples(key)
+                    .into_iter()
+                    .find(|s| matches!(s.blob, BlobId::Expanded(_)))
+            };
+            if let Some(mark) = expanded("mark")
+                && let Some(title) = expanded("title")
+            {
+                seen_title = true;
+                assert!(title.rect.x >= mark.rect.right() + 4., "t={}", h.now);
             }
+            // 锚点保留自身紧凑 mark，卡片独立排版，不等待跨 Blob 迁移。
+            assert!(
+                h.samples("mark")
+                    .iter()
+                    .any(|s| s.blob == BlobId::Anchor(Anchor::Dock))
+            );
         }
-        assert!(h.samples("title")[0].alpha > 0.99);
+        assert!(seen_title);
+        h.settle();
+        assert!(
+            h.samples("title")
+                .into_iter()
+                .find(|s| matches!(s.blob, BlobId::Expanded(_)))
+                .unwrap()
+                .alpha
+                > 0.99
+        );
     }
 }
 
@@ -639,26 +680,32 @@ fn interrupted_kpi_rolls_keep_the_visible_digits_a_line_apart() {
         h.update("a", value, Transition::Numeric);
         for _ in 0..8 {
             h.tick(8);
-            let digits = h.samples("value");
-            assert!((1..=2).contains(&digits.len()));
-            assert!(digits.iter().all(|s| s.blur == 0. && s.alpha > 0.));
-            if let [a, b] = digits.as_slice() {
-                near(
-                    (a.rect.y - b.rect.y).abs(),
-                    TextStyle::Kpi.metrics().line_height,
-                );
-                pairs += 1;
+            let samples = h.samples("value");
+            for (blob, style) in [
+                (BlobId::Anchor(Anchor::Dock), TextStyle::Metric),
+                (BlobId::Expanded(Anchor::Dock), TextStyle::Kpi),
+            ] {
+                let digits = samples
+                    .iter()
+                    .filter(|s| s.blob == blob)
+                    .collect::<Vec<_>>();
+                assert!((1..=2).contains(&digits.len()));
+                assert!(digits.iter().all(|s| s.blur == 0. && s.alpha > 0.));
+                if let [a, b] = digits.as_slice() {
+                    near((a.rect.y - b.rect.y).abs(), style.metrics().line_height);
+                    pairs += 1;
+                }
             }
         }
     }
     assert!(pairs > 8);
     h.settle();
-    assert_eq!(h.samples("value")[0].glyph, Some('4'));
+    assert!(h.samples("value").iter().all(|s| s.glyph == Some('4')));
     assert!(!h.tick(1000));
 }
 
 #[test]
-fn fade_and_interrupted_font_migration_have_one_clear_screen_instance() {
+fn fade_keeps_the_anchor_reading_still_while_the_detached_card_enters_and_leaves() {
     let mut h = Host::new(false);
     h.update("a", "old", Transition::Fade);
     h.settle();
@@ -669,29 +716,39 @@ fn fade_and_interrupted_font_migration_have_one_clear_screen_instance() {
     assert_eq!(before.text, "new");
     assert_eq!(before.scale, 1.);
     assert!(before.alpha > 0.72 && before.alpha < 1.);
+    let anchor = |h: &Host| {
+        h.samples("value")
+            .into_iter()
+            .find(|s| s.blob == BlobId::Anchor(Anchor::Dock))
+            .expect("anchor value")
+    };
     h.open();
-    let after = h.single_value();
+    let after = anchor(&h);
     near(after.rect.midpoint().x, before.rect.midpoint().x);
     near(after.rect.midpoint().y, before.rect.midpoint().y);
-    near(after.scale, before.scale * 13. / 24.);
+    near(after.scale, before.scale);
     for _ in 0..5 {
         h.tick(10);
-        h.single_value();
+        assert!(h.samples("value").len() <= 2);
     }
-    let before = h.samples("value")[0].rect;
+    let before = anchor(&h).rect;
     h.input(Input::OutsideDown);
-    let after = h.samples("value")[0].rect;
+    let after = anchor(&h).rect;
     near(after.midpoint().x, before.midpoint().x);
     near(after.midpoint().y, before.midpoint().y);
     for _ in 0..80 {
         h.tick(10);
-        assert_eq!(h.samples("value").len(), 1);
+        assert!(h.samples("value").len() <= 2);
     }
+    h.settle();
+    let end = h.single_value();
+    assert_eq!(end.blob, BlobId::Anchor(Anchor::Dock));
+    assert_eq!(end.text, "new");
     assert!(h.stage.is_settled());
 }
 
 #[test]
-fn reduced_migration_fades_at_two_stationary_positions_and_disables_digit_effects() {
+fn reduced_detached_expansion_fades_each_blob_in_place_without_digit_effects() {
     let mut h = Host::new(true);
     h.update("a", "123", Transition::Numeric);
     h.settle();
@@ -701,17 +758,34 @@ fn reduced_migration_fades_at_two_stationary_positions_and_disables_digit_effect
     for _ in 0..100 {
         h.tick(10);
         let samples = h.samples("value");
-        assert!(samples.len() <= 1);
-        if let Some(s) = samples.first() {
-            assert!(s.glyph.is_none() && s.blur == 0. && s.scale == 1.);
-            if matches!(s.blob, BlobId::Expanded(_)) {
-                assert_eq!(*destination.get_or_insert(s.rect), s.rect);
-            } else {
-                assert_eq!(src, s.rect);
+        for blob in [BlobId::Anchor(Anchor::Dock), BlobId::Expanded(Anchor::Dock)] {
+            let layers = samples
+                .iter()
+                .filter(|s| s.blob == blob)
+                .collect::<Vec<_>>();
+            assert!(layers.len() <= 1);
+            if let Some(s) = layers.first() {
+                assert!(s.glyph.is_none() && s.blur == 0. && s.scale == 1.);
+                if matches!(blob, BlobId::Expanded(_)) {
+                    assert_eq!(*destination.get_or_insert(s.rect), s.rect);
+                } else {
+                    assert_eq!(src, s.rect);
+                }
             }
         }
     }
-    assert!(destination.unwrap().y > src.y);
+    let destination = destination.unwrap();
+    assert!(destination.y > src.y);
+    let blobs = &h.stage.frame().blobs;
+    let anchor = blobs
+        .iter()
+        .find(|b| b.id == BlobId::Anchor(Anchor::Dock))
+        .unwrap();
+    let card = blobs
+        .iter()
+        .find(|b| b.id == BlobId::Expanded(Anchor::Dock))
+        .unwrap();
+    near(card.contour.rect().y - anchor.contour.rect().bottom(), 8.);
     assert!(
         h.stage
             .frame()
@@ -719,10 +793,12 @@ fn reduced_migration_fades_at_two_stationary_positions_and_disables_digit_effect
             .iter()
             .all(|c| c.couplings().is_empty())
     );
+    h.settle();
     h.update("a", "120", Transition::Numeric);
     h.tick(10);
-    let s = h.single_value();
-    assert_eq!((s.glyph, s.scale), (None, 1.));
+    let samples = h.samples("value");
+    assert_eq!(samples.len(), 2);
+    assert!(samples.iter().all(|s| (s.glyph, s.scale) == (None, 1.)));
 }
 
 #[test]
@@ -795,7 +871,7 @@ fn a_burst_of_replacements_preserves_opacity_and_never_accumulates_old_ink() {
 }
 
 #[test]
-fn fully_migrated_anchor_is_absorbed_only_in_full_motion_and_accepts_returning_content() {
+fn anchor_stays_present_and_keeps_its_content_when_the_detached_card_opens_and_closes() {
     for reduced in [false, true] {
         let mut h = Host::new(reduced);
         let value = |style| Some(View::text("x", style).key("value"));
@@ -821,47 +897,77 @@ fn fully_migrated_anchor_is_absorbed_only_in_full_motion_and_accepts_returning_c
         ))));
         h.settle();
         h.open();
-        // 锚点被吸收后不能因透明度回弹再次成为整簇的光栅参照。
-        let mut absorbed = false;
         for _ in 0..150 {
             h.tick(7);
-            let only_expansion = h.stage.frame().blobs.len() == 1;
-            assert!(!absorbed || only_expansion);
-            absorbed = only_expansion;
+            assert!(
+                h.stage
+                    .frame()
+                    .blobs
+                    .iter()
+                    .any(|b| b.id == BlobId::Anchor(Anchor::Dock))
+            );
+            assert!(
+                h.samples("value")
+                    .iter()
+                    .any(|s| s.blob == BlobId::Anchor(Anchor::Dock))
+            );
         }
         assert!(h.stage.is_settled());
         let blobs = &h.stage.frame().blobs;
-        if reduced {
-            let [anchor, expanded] = blobs.as_slice() else {
-                panic!("reduced motion keeps the empty anchor");
-            };
-            near(
-                expanded.contour.rect().y - anchor.contour.rect().bottom(),
-                6.,
-            );
-        } else {
-            assert_eq!(blobs.len(), 1);
-        }
-        let before = h.samples("value")[0].rect;
-        let bottom = h.samples("bottom")[0].rect;
+        assert_eq!(blobs.len(), 2);
+        let anchor = blobs
+            .iter()
+            .find(|b| b.id == BlobId::Anchor(Anchor::Dock))
+            .unwrap();
+        let card = blobs
+            .iter()
+            .find(|b| b.id == BlobId::Expanded(Anchor::Dock))
+            .unwrap();
+        near(card.contour.rect().y - anchor.contour.rect().bottom(), 8.);
+        let anchor_before = h
+            .samples("value")
+            .into_iter()
+            .find(|s| s.blob == BlobId::Anchor(Anchor::Dock))
+            .unwrap();
+        assert_eq!(
+            h.samples("value")
+                .into_iter()
+                .filter(|s| matches!(s.blob, BlobId::Expanded(_)))
+                .count(),
+            1
+        );
+        assert_eq!(h.samples("bottom").len(), 1);
+        assert!(
+            h.samples("value")
+                .iter()
+                .filter(|s| s.blob == BlobId::Anchor(Anchor::Dock))
+                .all(|s| s.alpha == 1. && s.scale == 1.)
+        );
         h.input(Input::OutsideDown);
-        let samples = h.samples("value");
-        assert_eq!(samples.len(), 1);
-        assert_eq!(samples[0].alpha, 1.);
-        near(before.midpoint().y, samples[0].rect.midpoint().y);
-        if reduced {
-            assert_eq!(h.samples("bottom")[0].rect, bottom);
-            h.tick(10);
-            assert_eq!(h.samples("value")[0].rect, before);
-            assert_eq!(h.samples("bottom")[0].rect, bottom);
+        for _ in 0..150 {
+            let anchor_now = h
+                .samples("value")
+                .into_iter()
+                .find(|s| s.blob == BlobId::Anchor(Anchor::Dock))
+                .expect("anchor stays readable while the card leaves");
+            assert_eq!(anchor_now.rect, anchor_before.rect);
+            assert_eq!((anchor_now.alpha, anchor_now.scale), (1., 1.));
+            if h.stage.is_settled() {
+                break;
+            }
+            h.tick(7);
         }
         h.settle();
-        assert_eq!(h.samples("value")[0].blob, BlobId::Anchor(Anchor::Dock));
+        let end = h.single_value();
+        assert_eq!(end.blob, BlobId::Anchor(Anchor::Dock));
+        assert_eq!(end.rect, anchor_before.rect);
+        assert_eq!((end.alpha, end.scale), (1., 1.));
+        assert!(h.samples("bottom").is_empty());
     }
 }
 
 #[test]
-fn expanded_text_follows_the_returning_anchor_without_blur() {
+fn detached_card_text_stays_still_while_the_anchor_gains_content_without_blur() {
     let mut h = Host::new(false);
     let activity = |extra| {
         let title = || Some(View::text("今日活动", TextStyle::Title).key("title"));
@@ -884,16 +990,29 @@ fn expanded_text_follows_the_returning_anchor_without_blur() {
     h.settle();
     h.open();
     h.settle();
-    let before = &h.samples("title")[0];
+    let card_title = |h: &Host| {
+        h.samples("title")
+            .into_iter()
+            .find(|s| matches!(s.blob, BlobId::Expanded(_)))
+            .expect("card title")
+    };
+    let before = card_title(&h);
     assert_eq!(before.blur, 0.);
-    // 新增的符号留在锚点，展开体整体下移，标题自身的局部坐标不变。
+    // 新增的符号留在锚点侧；卡片内容独立成型，不因锚点改版而迁移或模糊。
     h.input(activity(Some(View::symbol("Clock"))));
     h.tick(32);
-    let during = &h.samples("title")[0];
-    assert!(during.rect.y > before.rect.y && during.blur == 0.);
+    let during = card_title(&h);
+    assert_eq!(during.rect, before.rect);
+    assert_eq!(during.blur, 0.);
     h.settle();
-    let after = &h.samples("title")[0];
-    assert!(after.rect.y > during.rect.y && after.blur == 0.);
+    let after = card_title(&h);
+    assert_eq!(after.rect, before.rect);
+    assert_eq!(after.blur, 0.);
+    assert!(
+        h.samples("title")
+            .iter()
+            .any(|s| s.blob == BlobId::Anchor(Anchor::Dock))
+    );
 }
 
 #[test]
@@ -916,7 +1035,7 @@ fn immediate_timeout_cannot_leave_a_stale_expanded_blob_after_pointer_reconcilia
 }
 
 #[test]
-fn switching_segments_retargets_one_expansion_and_returns_each_key_to_its_activity() {
+fn switching_segments_retargets_the_detached_card_and_keeps_each_anchored_activity() {
     let mut h = Host::new(false);
     let owner = |id: &str| Owner::Activity(ActivityId::new("sample", id));
     let dock = BlobId::Anchor(Anchor::Dock);
@@ -944,34 +1063,46 @@ fn switching_segments_retargets_one_expansion_and_returns_each_key_to_its_activi
     h.update("a", "alpha", Transition::Fade);
     h.update("b", "beta", Transition::Fade);
     h.settle();
+    let slots = |h: &Host| {
+        h.stage
+            .segments(&dock)
+            .map(|s| (s.owner.clone(), s.rect))
+            .collect::<Vec<_>>()
+    };
+    let original = slots(&h);
     let pressed = segment(&h, "a");
     click(&mut h, pressed.midpoint());
-    assert_eq!(contour(&h).rect(), pressed);
     h.settle();
     assert_eq!(h.stage.frame().blobs.len(), 2);
-    near(
-        contour(&h).rect().y
-            - h.stage
-                .frame()
-                .blobs
-                .iter()
-                .find(|b| b.id == dock)
-                .unwrap()
-                .contour
-                .rect()
-                .bottom(),
-        6.,
-    );
-    near(contour(&h).center.x, segment(&h, "a").midpoint().x);
+    let dock_rect = h
+        .stage
+        .frame()
+        .blobs
+        .iter()
+        .find(|b| b.id == dock)
+        .unwrap()
+        .contour
+        .rect();
+    let card = contour(&h).rect();
+    // 分离展开：锚点保持原分段；卡片独立成块，留 8 DIP 净距并与胶囊中心对齐。
+    assert_eq!(slots(&h), original);
+    near(card.y - dock_rect.bottom(), 8.);
+    near(card.width, 380.);
+    near(card.midpoint().x, dock_rect.midpoint().x);
     // A newer sibling snapshot reaches its live Compact Slot while the first member stays expanded.
     h.update("b", "BETA", Transition::Fade);
     h.settle();
     let values = h.samples("value");
-    assert_eq!(values.len(), 2);
+    assert_eq!(values.len(), 3);
     assert!(
         values
             .iter()
             .any(|v| v.owner == owner("b") && v.blob == dock && v.text == "BETA")
+    );
+    assert!(
+        values
+            .iter()
+            .any(|v| v.owner == owner("a") && v.blob == dock && v.text == "alpha")
     );
     assert!(
         values
@@ -982,23 +1113,15 @@ fn switching_segments_retargets_one_expansion_and_returns_each_key_to_its_activi
     let next = segment(&h, "b").midpoint();
     click(&mut h, next);
     assert_eq!(contour(&h), old);
-    for v in &values {
-        let current = h
-            .samples("value")
-            .into_iter()
-            .find(|s| s.owner == v.owner)
-            .unwrap();
-        near(current.rect.midpoint().distance(v.rect.midpoint()), 0.);
-    }
+    assert_eq!(slots(&h), original);
     h.tick(16);
-    let first_step = contour(&h).center.x;
     h.settle();
-    let dest = contour(&h).center.x;
-    assert!(dest < first_step && first_step < old.center.x);
-    near(dest, segment(&h, "b").midpoint().x);
+    // 切换源单元只重定位卡片内容；锚点与卡片几何保持不动。
+    assert_eq!(contour(&h), old);
+    assert_eq!(slots(&h), original);
     assert_eq!(h.stage.frame().blobs.len(), 2);
     let current = h.samples("value");
-    assert_eq!(current.len(), 2);
+    assert_eq!(current.len(), 3);
     assert!(
         current
             .iter()
@@ -1007,7 +1130,17 @@ fn switching_segments_retargets_one_expansion_and_returns_each_key_to_its_activi
     assert!(
         current
             .iter()
+            .any(|s| s.owner == owner("b") && s.blob == dock && s.text == "BETA")
+    );
+    assert!(
+        current
+            .iter()
             .any(|s| s.owner == owner("b") && s.blob == expanded && s.text == "BETA")
+    );
+    assert!(
+        !current
+            .iter()
+            .any(|s| s.owner == owner("a") && s.blob == expanded)
     );
 }
 
@@ -1267,7 +1400,7 @@ fn spinner_uses_elapsed_frame_time_and_sleeps_under_reduced_motion() {
 }
 
 #[test]
-fn spinner_migrates_once_and_invisible_or_replaced_ink_does_not_request_frames() {
+fn spinner_keeps_one_animation_per_blob_and_invisible_ink_does_not_request_frames() {
     let mut h = Host::new(false);
     let spinner = View::spinner(None, None);
     h.input(busy(spinner.clone()));
@@ -1287,8 +1420,18 @@ fn spinner_migrates_once_and_invisible_or_replaced_ink_does_not_request_frames()
     for _ in 0..100 {
         h.tick(10);
     }
-    let expanded = &h.samples("busy")[0];
+    let samples = h.samples("busy");
+    assert_eq!(samples.len(), 2);
+    let expanded = samples
+        .iter()
+        .find(|s| matches!(s.blob, BlobId::Expanded(_)))
+        .unwrap();
+    let anchor = samples
+        .iter()
+        .find(|s| s.blob == BlobId::Anchor(Anchor::Dock))
+        .unwrap();
     assert_eq!(expanded.rect.width, 48.);
+    assert_eq!(anchor.rect.width, 22.);
     assert_eq!(expanded.accent, Color::SEMANTIC_POSITIVE);
     h.input(Input::Hidden(true));
     h.stage.settle_occluded_hidden();
@@ -1422,7 +1565,7 @@ fn unchanged_ink_follows_the_live_slot_when_the_capsule_grows_and_shrinks() {
 }
 
 #[test]
-fn reduced_expanded_opens_and_collapses_on_the_shape_spring_at_the_gap() {
+fn reduced_expanded_opens_and_collapses_in_place_with_fade_at_the_gap() {
     let mut h = Host::new(true);
     h.input(snapshot(
         "stay",
@@ -1455,39 +1598,30 @@ fn reduced_expanded_opens_and_collapses_on_the_shape_spring_at_the_gap() {
         (b.contour.rect(), b.z)
     };
     h.open();
-    let (small, _, _) = expansion(&h);
-    near(small.y, anchor(&h).0.bottom() + 6.);
+    let (card, opening, _) = expansion(&h);
+    near(card.y, anchor(&h).0.bottom() + 8.);
+    near(opening, 0.);
     h.tick(2);
-    let opening = expansion(&h).0;
+    // 降低动态：卡片矩形直接到位，仅以临界阻尼做透明度淡入。
+    let step = critical_step(0.10, 0.002);
+    let (opening_rect, opacity, _) = expansion(&h);
+    assert_eq!(opening_rect, card);
+    near(opacity, step);
     h.settle();
     let large = expansion(&h).0;
-    let step = critical_step(0.12, 0.002);
-    near(
-        opening.height,
-        small.height + (large.height - small.height) * step,
-    );
-    near(
-        opening.width,
-        small.width + (large.width - small.width) * step,
-    );
+    assert_eq!(large, card);
     h.input(Input::OutsideDown);
     h.tick(2);
     let (closing, alpha, z) = expansion(&h);
     assert!(z > anchor(&h).1);
-    near(
-        closing.height,
-        large.height + (small.height - large.height) * step,
-    );
-    near(
-        closing.width,
-        large.width + (small.width - large.width) * step,
-    );
-    near(closing.y, anchor(&h).0.bottom() + 6.);
+    assert_eq!(closing, large);
     near(alpha, 1. - step);
     h.open();
-    let resumed = expansion(&h).0;
-    near(resumed.height, closing.height);
+    let (resumed, resumed_alpha, _) = expansion(&h);
+    assert_eq!(resumed, closing);
+    near(resumed_alpha, alpha);
     h.settle();
+    near(expansion(&h).1, 1.);
     assert_eq!(expansion(&h).0, large);
     h.input(Input::OutsideDown);
     h.settle();
@@ -1657,56 +1791,70 @@ fn reduced_same_key_replacement_tracks_the_moving_blob_in_one_layer() {
 }
 
 #[test]
-fn enabling_reduced_motion_mid_migration_fades_at_interruption_and_destination() {
+fn enabling_reduced_motion_mid_expansion_keeps_anchor_and_card_separate() {
     let mut h = Host::new(false);
     h.update("a", "value", Transition::Fade);
     h.settle();
-    let anchor = h.samples("value")[0].rect.midpoint();
+    let anchor_before = h
+        .samples("value")
+        .into_iter()
+        .find(|s| s.blob == BlobId::Anchor(Anchor::Dock))
+        .unwrap();
     h.open();
     h.tick(65);
+    let card = |h: &Host| {
+        h.samples("value")
+            .into_iter()
+            .find(|s| matches!(s.blob, BlobId::Expanded(_)))
+            .unwrap()
+    };
     let before = h.samples("value");
-    let interrupted = before[0].rect.midpoint();
-    let font_size = before[0].font_size.unwrap();
-    assert!(font_size < TextStyle::Kpi.metrics().size);
-    assert!(interrupted.distance(anchor) > 1.);
+    assert_eq!(before.len(), 2);
+    let interrupted = card(&h);
+    assert!(interrupted.alpha > 0. && interrupted.alpha < 1.);
+    let anchor_now = h
+        .samples("value")
+        .into_iter()
+        .find(|s| s.blob == BlobId::Anchor(Anchor::Dock))
+        .unwrap();
+    assert_eq!(anchor_now.rect, anchor_before.rect);
+    assert_eq!(anchor_now.alpha, 1.);
     h.input(Input::ReducedMotion(true));
     let immediate = h.samples("value");
-    assert_eq!(immediate.len(), 1);
-    near(immediate[0].rect.midpoint().distance(interrupted), 0.);
-    let mut samples = Vec::new();
+    assert_eq!(immediate.len(), 2);
+    near(card(&h).alpha, interrupted.alpha);
     for _ in 0..160 {
         h.tick(4);
         let layers = h.samples("value");
-        assert!(layers.len() <= 1);
-        if let Some(s) = layers.first() {
-            assert_eq!((s.scale, s.blur), (1., 0.));
-            if s.rect.midpoint().distance(interrupted) < 0.002 {
-                near(s.font_size.unwrap(), font_size);
-            } else {
-                assert_eq!(s.font_size, Some(TextStyle::Kpi.metrics().size));
+        for blob in [BlobId::Anchor(Anchor::Dock), BlobId::Expanded(Anchor::Dock)] {
+            let group = layers.iter().filter(|s| s.blob == blob).collect::<Vec<_>>();
+            assert!(group.len() <= 1);
+            if let Some(s) = group.first() {
+                assert_eq!((s.scale, s.blur), (1., 0.));
             }
-            samples.push((s.rect.midpoint(), s.alpha));
+        }
+        if h.stage.is_settled() {
+            break;
         }
     }
     h.settle();
-    let destination = h.samples("value")[0].rect.midpoint();
-    assert!(destination.distance(interrupted) > 1.);
-    let mut faded_out = false;
-    let mut faded_in = false;
-    for (point, alpha) in samples {
-        if point.distance(interrupted) < 0.002 {
-            assert!(!faded_in);
-            faded_out |= alpha < 1.;
-        } else {
-            near(point.distance(destination), 0.);
-            faded_in |= alpha < 1.;
-        }
-    }
-    assert!(faded_out && faded_in);
+    let samples = h.samples("value");
+    assert_eq!(samples.len(), 2);
+    let end = card(&h);
+    assert_eq!(end.alpha, 1.);
+    near(end.font_size.unwrap(), TextStyle::Kpi.metrics().size);
+    let anchor = samples
+        .iter()
+        .find(|s| s.blob == BlobId::Anchor(Anchor::Dock))
+        .unwrap();
+    assert_eq!(anchor.rect, anchor_before.rect);
+    assert_eq!(anchor.alpha, 1.);
+    near(anchor.font_size.unwrap(), TextStyle::Metric.metrics().size);
+    assert_eq!(h.stage.frame().blobs.len(), 2);
 }
 
 #[test]
-fn a_full_collapse_switched_to_reduced_finishes_its_source_fade_before_releasing_the_blob() {
+fn a_collapse_switched_to_reduced_fades_the_card_out_before_releasing_it() {
     for interrupted_at in [20, 60, 100, 140, 260, 300] {
         let mut h = Host::new(false);
         h.update("a", "value", Transition::Fade);
@@ -1717,31 +1865,47 @@ fn a_full_collapse_switched_to_reduced_finishes_its_source_fade_before_releasing
         for _ in 0..interrupted_at / 4 {
             h.tick(4);
         }
-        let before = h.samples("value").pop().unwrap();
+        let card_opacity = |h: &Host| {
+            h.stage
+                .frame()
+                .blobs
+                .iter()
+                .find(|b| b.id == BlobId::Expanded(Anchor::Dock))
+                .map(|b| b.opacity)
+        };
+        let Some(before) = card_opacity(&h) else {
+            h.input(Input::ReducedMotion(true));
+            h.settle();
+            assert_eq!(h.single_value().blob, BlobId::Anchor(Anchor::Dock));
+            continue;
+        };
         h.input(Input::ReducedMotion(true));
-        let mut previous_alpha = before.alpha;
+        let mut previous_alpha = before;
+        let mut released = false;
         for _ in 0..180 {
-            let samples = h.samples("value");
-            if let Some(s) = samples.first()
-                && s.rect.midpoint().distance(before.rect.midpoint()) < 0.002
-            {
-                previous_alpha = s.alpha;
+            if let Some(opacity) = card_opacity(&h) {
+                previous_alpha = opacity;
             } else {
                 assert!(
                     previous_alpha < 0.001,
-                    "source vanished at alpha={previous_alpha}, interrupted at {interrupted_at} ms"
+                    "card vanished at opacity={previous_alpha}, interrupted at {interrupted_at} ms"
                 );
+                released = true;
                 break;
             }
             h.tick(2);
         }
+        assert!(released || card_opacity(&h).is_none());
         h.settle();
-        assert_eq!(h.samples("value")[0].blob, BlobId::Anchor(Anchor::Dock));
+        let end = h.single_value();
+        assert_eq!(end.blob, BlobId::Anchor(Anchor::Dock));
+        assert_eq!(end.alpha, 1.);
+        assert!(!h.tick(1000));
     }
 }
 
 #[test]
-fn reopening_during_an_interrupted_collapse_keeps_the_fading_text_at_its_presented_size() {
+fn reopening_during_an_interrupted_collapse_resumes_the_detached_card_in_place() {
     let mut h = Host::new(false);
     h.update("a", "clock", Transition::Fade);
     h.settle();
@@ -1751,60 +1915,84 @@ fn reopening_during_an_interrupted_collapse_keeps_the_fading_text_at_its_present
     h.tick(44);
     h.input(Input::ReducedMotion(true));
     h.tick(16);
-    let source = h.samples("value").pop().unwrap();
-    assert_eq!(source.blob, BlobId::Expanded(Anchor::Dock));
+    let card = |h: &Host| {
+        h.samples("value")
+            .into_iter()
+            .find(|s| matches!(s.blob, BlobId::Expanded(_)))
+            .expect("retiring card still rendered")
+    };
+    let source = card(&h);
     assert!(source.font_size.unwrap() > TextStyle::Metric.metrics().size);
+    assert!(source.alpha < 1.);
     h.open();
-    let now = h.samples("value");
-    assert_eq!(now.len(), 1);
+    let now = card(&h);
     assert_eq!(
-        (now[0].rect, now[0].font_size, now[0].alpha),
+        (now.rect, now.font_size, now.alpha),
         (source.rect, source.font_size, source.alpha)
     );
-    h.tick(4);
-    let fading = h.samples("value");
-    assert_eq!(fading.len(), 1);
-    assert_eq!(fading[0].rect, source.rect);
-    assert!(fading[0].alpha < source.alpha);
+    // 续接现有透明度弹簧（保留速度），不回零重播；随后收敛回完全可见。
+    let mut risen = false;
+    for _ in 0..80 {
+        h.tick(4);
+        let resumed = card(&h);
+        assert_eq!(resumed.rect, source.rect);
+        if resumed.alpha > source.alpha {
+            risen = true;
+            break;
+        }
+    }
+    assert!(risen);
     h.settle();
-    let end = h.samples("value").pop().unwrap();
+    let end = card(&h);
     assert_eq!(
-        (end.blob, end.font_size, end.alpha),
-        (source.blob, Some(TextStyle::Kpi.metrics().size), 1.)
+        (end.blob, end.rect, end.font_size, end.alpha),
+        (
+            BlobId::Expanded(Anchor::Dock),
+            source.rect,
+            Some(TextStyle::Kpi.metrics().size),
+            1.
+        )
     );
 }
 
 #[test]
-fn reversing_the_motion_policy_during_either_half_of_a_handoff_keeps_one_live_element() {
-    for interrupt_arrival in [false, true] {
+fn reversing_the_motion_policy_keeps_each_detached_blob_continuous() {
+    for phase in ["entry", "collapse"] {
         let mut h = Host::new(true);
         h.update("a", "value", Transition::Fade);
         h.settle();
-        h.open();
-        let before = (0..100)
+        if phase == "collapse" {
+            h.open();
+            h.settle();
+            h.input(Input::OutsideDown);
+        } else {
+            h.open();
+        }
+        let blob = |h: &Host| {
+            h.stage
+                .frame()
+                .blobs
+                .iter()
+                .find(|b| b.id == BlobId::Expanded(Anchor::Dock))
+                .map(|b| (b.contour.rect(), b.opacity))
+        };
+        let before = (0..200)
             .find_map(|_| {
                 h.tick(4);
-                let layer = h.samples("value").pop()?;
-                let arriving = matches!(layer.blob, BlobId::Expanded(_));
-                (arriving == interrupt_arrival && (0.2..0.8).contains(&layer.alpha))
-                    .then_some(layer)
+                let (_, opacity) = blob(&h)?;
+                (0.2..0.8).contains(&opacity).then(|| blob(&h).unwrap())
             })
-            .expect("both the source and destination have visible fade samples");
+            .expect("card has a visible fade sample");
         h.input(Input::ReducedMotion(false));
-        let full = h.samples("value");
-        assert_eq!(full.len(), 1);
-        near(full[0].rect.midpoint().distance(before.rect.midpoint()), 0.);
-        near(full[0].alpha, before.alpha);
+        let full = blob(&h).unwrap();
+        near(full.0.midpoint().distance(before.0.midpoint()), 0.);
+        near(full.1, before.1);
         h.tick(8);
-        let full = h.samples("value");
+        let full = blob(&h).unwrap();
         h.input(Input::ReducedMotion(true));
-        let reduced = h.samples("value");
-        assert_eq!(reduced.len(), 1);
-        near(
-            reduced[0].rect.midpoint().distance(full[0].rect.midpoint()),
-            0.,
-        );
-        near(reduced[0].alpha, full[0].alpha);
+        let reduced = blob(&h).unwrap();
+        near(reduced.0.midpoint().distance(full.0.midpoint()), 0.);
+        near(reduced.1, full.1);
         h.input(Input::OutsideDown);
         h.settle();
         let end = h.samples("value");
@@ -1818,15 +2006,15 @@ fn reversing_the_motion_policy_during_either_half_of_a_handoff_keeps_one_live_el
 }
 
 #[test]
-fn a_formerly_migrating_element_uses_the_retiring_detached_blobs_opacity_and_accent() {
+fn detached_card_and_anchor_keep_opacity_and_accent_while_retiring() {
     let mut h = Host::new(false);
     let id = ActivityId::new("sample", "parked");
     let accent = Color::rgb(0x102870);
     let views = ActivityViews {
-        compact_leading: Some(View::symbol("Clock").key("migrated")),
+        compact_leading: Some(View::symbol("Clock").key("shared")),
         compact_trailing: Some(View::symbol("Play").key("stayed")),
         expanded: ExpandedViews {
-            center: Some(View::symbol("Clock").key("migrated")),
+            center: Some(View::symbol("Clock").key("shared")),
             ..Default::default()
         },
         ..Default::default()
@@ -1850,10 +2038,15 @@ fn a_formerly_migrating_element_uses_the_retiring_detached_blobs_opacity_and_acc
     h.input(Input::Down(hit, Gesture::Left));
     h.input(Input::Up(hit));
     h.settle();
-    assert!(matches!(h.samples("migrated")[0].blob, BlobId::Expanded(_)));
+    let open = h.samples("shared");
+    assert_eq!(open.len(), 2);
+    assert!(open.iter().any(|s| matches!(s.blob, BlobId::Expanded(_))));
+    assert!(open.iter().any(|s| s.blob == blob));
     h.input(Input::OutsideDown);
     h.settle();
-    assert_eq!(h.samples("migrated")[0].blob, blob);
+    let closed = h.samples("shared");
+    assert_eq!(closed.len(), 1);
+    assert_eq!(closed[0].blob, blob);
     h.input(Input::Command(HostCommand::End(id)));
     for _ in 0..5 {
         h.tick(10);
@@ -1865,7 +2058,7 @@ fn a_formerly_migrating_element_uses_the_retiring_detached_blobs_opacity_and_acc
             .find(|b| b.id == blob)
             .unwrap()
             .opacity;
-        let moved = &h.samples("migrated")[0];
+        let moved = &h.samples("shared")[0];
         let stayed = &h.samples("stayed")[0];
         assert!(fill < 1. && moved.alpha <= fill);
         near(moved.alpha, stayed.alpha);
@@ -1875,7 +2068,7 @@ fn a_formerly_migrating_element_uses_the_retiring_detached_blobs_opacity_and_acc
 }
 
 #[test]
-fn migrating_to_a_tiny_glyph_settles_and_stops_drawing() {
+fn tiny_glyph_in_the_detached_card_settles_without_disturbing_the_anchor() {
     let mut h = Host::new(false);
     h.input(snapshot(
         "a",
@@ -1892,14 +2085,21 @@ fn migrating_to_a_tiny_glyph_settles_and_stops_drawing() {
     ));
     h.settle();
     h.open();
-    near(h.samples("icon")[0].font_size.unwrap(), 16.);
+    let sample = |h: &Host, expanded: bool| {
+        h.samples("icon")
+            .into_iter()
+            .find(|s| matches!(s.blob, BlobId::Expanded(_)) == expanded)
+            .expect("icon per blob")
+    };
+    near(sample(&h, false).font_size.unwrap(), 16.);
     h.settle();
-    assert_eq!(h.samples("icon")[0].font_size, Some(1e-7));
+    assert_eq!(sample(&h, true).font_size, Some(1e-7));
+    near(sample(&h, false).font_size.unwrap(), 16.);
     assert!(!h.tick(10));
 }
 
 #[test]
-fn badge_glyph_continues_independently_of_its_cover_when_reversed() {
+fn badge_glyph_in_the_detached_card_keeps_its_size_when_reversed() {
     use island_core::view::ViewKind;
     let mut h = Host::new(false);
     let icon = View::symbol("Timer").key("icon");
@@ -1922,24 +2122,37 @@ fn badge_glyph_continues_independently_of_its_cover_when_reversed() {
         },
     ));
     h.settle();
-    let size = |h: &Host| h.samples("icon")[0].font_size.unwrap();
+    let size = |h: &Host, expanded: bool| {
+        h.samples("icon")
+            .into_iter()
+            .find(|s| matches!(s.blob, BlobId::Expanded(_)) == expanded)
+            .unwrap()
+            .font_size
+            .unwrap()
+    };
     h.open();
-    near(size(&h), 16.);
-    h.tick(40);
-    let current = size(&h);
-    assert!((16. ..24.).contains(&current));
+    near(size(&h, false), 16.);
+    h.tick(80);
+    let current = size(&h, true);
+    assert!((16. ..=24.).contains(&current));
     h.input(Input::OutsideDown);
-    near(size(&h), current);
+    near(size(&h, true), current);
     h.settle();
     h.open();
     h.settle();
-    near(size(&h), 24.);
+    near(size(&h, true), 24.);
+    near(size(&h, false), 16.);
     h.input(Input::OutsideDown);
-    near(size(&h), 24.);
+    near(size(&h, true), 24.);
+    h.settle();
+    let icons = h.samples("icon");
+    assert_eq!(icons.len(), 1);
+    assert_eq!(icons[0].blob, BlobId::Anchor(Anchor::Dock));
+    near(icons[0].font_size.unwrap(), 16.);
 }
 
 #[test]
-fn avatar_reorder_and_interrupted_migration_keep_one_track_per_member() {
+fn avatar_reorder_and_interrupted_expansion_keep_one_track_per_member() {
     use island_core::view::{DecodedImage, Image, ImageFit, ViewKind};
     use std::sync::Arc;
 
@@ -2023,7 +2236,7 @@ fn avatar_reorder_and_interrupted_migration_keep_one_track_per_member() {
 }
 
 #[test]
-fn an_external_migration_starts_at_the_sibling_outside_the_migrating_container() {
+fn detached_expansion_keeps_compact_trailing_in_place_while_the_card_renders_its_own_slots() {
     use island_core::{layout::Slot, view::DecodedImage};
     use std::sync::Arc;
     let mut h = Host::new(false);
@@ -2073,21 +2286,49 @@ fn an_external_migration_starts_at_the_sibling_outside_the_migrating_container()
         positions.map(Option::unwrap)
     };
     assert_eq!(h.measured.get(), 0, "Compact 不应预先测量 Expanded 文本");
-    let external = positions(&h.stage, &[Slot::CompactTrailing]);
+    let anchor_before = positions(&h.stage, &[Slot::CompactTrailing]);
     h.open();
-    let destination = positions(&h.stage, &[Slot::Center, Slot::Trailing]);
-    for (from, to) in external.into_iter().zip(destination) {
-        near(from.x, to.x);
-        near(from.y, to.y);
-    }
     h.settle();
-    let expanded = positions(&h.stage, &[Slot::Center, Slot::Trailing]);
+    let card = h
+        .stage
+        .frame()
+        .blobs
+        .iter()
+        .find(|b| b.id == BlobId::Expanded(Anchor::Dock))
+        .unwrap()
+        .contour
+        .rect();
+    let destination = positions(&h.stage, &[Slot::Center, Slot::Trailing]);
+    // 分离展开：紧凑尾部留在锚点，卡片在自身矩形内排版中心与尾部，不从相邻容器迁移。
+    assert_eq!(positions(&h.stage, &[Slot::CompactTrailing]), anchor_before);
+    for point in destination {
+        assert!(
+            card.contains(point.x, point.y),
+            "{point:?} outside {card:?}"
+        );
+    }
+    let mut leading_text = false;
+    h.stage.draw_commands(|c| {
+        if let Paint::Text(run) = c.paint
+            && run.text.content.as_ref() == "new"
+        {
+            leading_text = true;
+        }
+    });
+    assert!(leading_text, "card renders its own expanded leading text");
+    let expanded = destination;
+    for (a, b) in destination.into_iter().zip(expanded) {
+        near(a.x, b.x);
+        near(a.y, b.y);
+    }
     h.input(Input::OutsideDown);
     let returning = positions(&h.stage, &[Slot::CompactTrailing]);
-    for (from, to) in expanded.into_iter().zip(returning) {
-        near(from.x, to.x);
-        near(from.y, to.y);
+    for (a, b) in anchor_before.into_iter().zip(returning) {
+        near(a.x, b.x);
+        near(a.y, b.y);
     }
+    h.settle();
+    assert!(positions(&h.stage, &[Slot::CompactTrailing]) == anchor_before);
 }
 
 #[test]
@@ -2135,6 +2376,7 @@ fn replacing_a_banner_keeps_each_outgoing_and_incoming_layers_accent() {
 #[test]
 fn opening_and_closing_a_far_slot_keeps_the_docked_end_and_its_ink_still() {
     let dock = BlobId::Anchor(Anchor::Dock);
+    let card = BlobId::Expanded(Anchor::Dock);
     for (position, stay) in [
         (DockPosition::BottomLeft, 0),
         (DockPosition::TaskbarRight, 1),
@@ -2180,45 +2422,68 @@ fn opening_and_closing_a_far_slot_keeps_the_docked_end_and_its_ink_still() {
         h.settle();
         let slot = |h: &Host, i| h.stage.segments(&dock).nth(i).unwrap().rect.midpoint();
         let stay = usize::from(stay);
-        let width = |h: &Host| h.stage.frame().blobs[0].contour.blob.width;
+        let anchor_width = |h: &Host| {
+            h.stage
+                .frame()
+                .blobs
+                .iter()
+                .find(|b| b.id == dock)
+                .unwrap()
+                .contour
+                .rect()
+                .width
+        };
         let fixed = slot(&h, stay);
         let ink = h.samples("fixed")[0].rect.x;
-        let start = width(&h);
+        let start = anchor_width(&h);
         let open = |h: &mut Host| {
             let p = slot(h, 1 - stay);
             h.input(Input::Down(p, Gesture::Left));
             h.input(Input::Up(p));
         };
         let advance = |h: &mut Host, frames| {
-            let mut narrowest = width(h);
             for _ in 0..frames {
                 h.tick(7);
-                assert_eq!(h.stage.frame().blobs[0].raster_x, [8., 711.][stay]);
+                let anchor = h.stage.frame().blobs.iter().find(|b| b.id == dock).unwrap();
+                assert_eq!(anchor.raster_x, [8., 711.][stay]);
                 assert!((slot(h, stay).x - fixed.x).abs() < 0.05);
                 assert!((h.samples("fixed")[0].rect.x - ink).abs() < 0.05);
-                narrowest = narrowest.min(width(h));
             }
-            narrowest
+            anchor_width(h)
         };
         open(&mut h);
-        advance(&mut h, 24);
-        assert!(width(&h) < start - 50.);
+        // 分离展开：锚点胶囊与停靠端/墨迹全程不动；卡片独立呈现并保持 380 DIP 宽。
+        assert_eq!(advance(&mut h, 24), start);
+        let card_width = |h: &Host| {
+            h.stage
+                .frame()
+                .blobs
+                .iter()
+                .find(|b| b.id == card)
+                .map(|b| b.contour.rect().width)
+        };
+        h.settle();
+        assert_eq!(anchor_width(&h), start);
+        near(card_width(&h).unwrap(), 380.);
         h.input(Input::OutsideDown);
-        advance(&mut h, 150);
-        near(width(&h), start);
-        // 插件刷新让外框中心正在移动，此时展开也应在迁移后无回弹地收窄。
+        near(advance(&mut h, 150), start);
+        h.settle();
+        assert!(card_width(&h).is_none());
+        // 插件刷新让外框中心正在移动，此时展开仍保持停靠端与锚点不吸收卡片宽度。
         h.input(publish(126.));
         h.tick(7);
         open(&mut h);
-        let narrowest = advance(&mut h, 150);
-        near(narrowest, width(&h));
-        assert!(width(&h) < start - 100.);
+        let refreshed = advance(&mut h, 150);
+        h.settle();
+        near(card_width(&h).unwrap(), 380.);
+        assert_eq!(anchor_width(&h), refreshed);
+        assert!(refreshed != start);
         assert!(h.stage.is_settled());
     }
 }
 
 #[test]
-fn migrating_ink_clears_the_anchor_before_siblings_fill_its_slot() {
+fn detached_card_leaves_anchor_slots_and_neighbours_in_place() {
     for above in [false, true] {
         for reduced in [false, true] {
             for frame_ms in [4, 8, 16] {
@@ -2249,7 +2514,7 @@ fn migrating_ink_clears_the_anchor_before_siblings_fill_its_slot() {
                         },
                     ),
                     (
-                        neighbour,
+                        neighbour.clone(),
                         1,
                         ActivityViews {
                             compact_leading: Some(tile(22., "staying")),
@@ -2271,22 +2536,51 @@ fn migrating_ink_clears_the_anchor_before_siblings_fill_its_slot() {
                 }
                 h.settle();
                 let anchor = BlobId::Anchor(h.stage.anchor_for(&source).unwrap());
-                let slot = |h: &Host| h.stage.segments(&anchor).next().unwrap().rect;
-                let row = slot(&h);
+                let card = BlobId::Expanded(*anchor.anchor());
+                let slots = |h: &Host| {
+                    h.stage
+                        .segments(&anchor)
+                        .map(|s| (s.owner.clone(), s.rect))
+                        .collect::<Vec<_>>()
+                };
+                let before_slots = slots(&h);
+                let residents = [h.samples("staying")[0].rect, h.samples("label")[0].rect];
+                let row = h.stage.segments(&anchor).next().unwrap().rect;
                 let at = row.midpoint();
                 h.input(Input::Down(at, Gesture::Left));
                 h.input(Input::Up(at));
                 let mut samples = 0;
-                let mut clear = false;
                 while h.tick(frame_ms) {
-                    if clear && !reduced {
-                        assert!(slot(&h).width < row.width, "离开单元行后下一帧即应合拢");
-                    }
-                    clear = true;
-                    let residents = [h.samples("staying")[0].rect, h.samples("label")[0].rect];
+                    // 分离展开：锚点槽位与邻居全程不动，不吸收/迁移单元内容。
+                    assert_eq!(slots(&h), before_slots);
+                    let anchor_rect = h
+                        .stage
+                        .frame()
+                        .blobs
+                        .iter()
+                        .find(|b| b.id == anchor)
+                        .unwrap()
+                        .contour
+                        .rect();
+                    let card_blob = h
+                        .stage
+                        .frame()
+                        .blobs
+                        .iter()
+                        .find(|b| b.id == card)
+                        .unwrap()
+                        .clone();
+                    let card_rect = card_blob.contour.rect();
+                    assert!(
+                        card_rect.y >= anchor_rect.bottom() - 0.01
+                            || card_rect.bottom() <= anchor_rect.y + 0.01,
+                        "above={above} reduced={reduced}: anchor={anchor_rect:?} card={card_rect:?}"
+                    );
                     for ink in h.samples("moving").into_iter().chain(h.samples("leading")) {
+                        if ink.blob != card {
+                            continue;
+                        }
                         let r = ink.rect;
-                        clear &= r.bottom() <= row.y || r.y >= row.bottom();
                         for staying in residents {
                             assert!(
                                 r.right() <= staying.x
@@ -2298,16 +2592,38 @@ fn migrating_ink_clears_the_anchor_before_siblings_fill_its_slot() {
                         }
                     }
                     samples += 1;
-                    assert!(samples < 2000 / frame_ms, "migration must settle");
+                    assert!(samples < 2000 / frame_ms, "expansion must settle");
                 }
                 assert!(samples > 1);
-                let end = &h.samples("moving")[0];
-                let row = &h.samples("staying")[0].rect;
-                assert_eq!(end.blob, BlobId::Expanded(*anchor.anchor()));
+                assert_eq!(slots(&h), before_slots);
+                let settled = h.stage.frame().blobs.clone();
+                let anchor_rect = settled
+                    .iter()
+                    .find(|b| b.id == anchor)
+                    .unwrap()
+                    .contour
+                    .rect();
+                let card_rect = settled
+                    .iter()
+                    .find(|b| b.id == card)
+                    .unwrap()
+                    .contour
+                    .rect();
+                assert!(
+                    (card_rect.y - anchor_rect.bottom() - 8.).abs() < 0.05
+                        || (anchor_rect.y - card_rect.bottom() - 8.).abs() < 0.05,
+                    "above={above} reduced={reduced}: anchor={anchor_rect:?} card={card_rect:?}"
+                );
+                let expanded_ink = h
+                    .samples("moving")
+                    .into_iter()
+                    .find(|s| s.blob == card && matches!(s.blob, BlobId::Expanded(_)));
+                let expanded_ink = expanded_ink.expect("card shows its own moving ink");
+                let resident = h.samples("staying")[0].rect;
                 assert!(if above {
-                    end.rect.bottom() < row.y
+                    expanded_ink.rect.bottom() < resident.y
                 } else {
-                    end.rect.y > row.bottom()
+                    expanded_ink.rect.y > resident.bottom()
                 });
                 assert!(h.stage.is_settled());
                 assert!(!h.tick(1000));

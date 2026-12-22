@@ -1115,7 +1115,7 @@ impl App {
         self.sync_editor(now);
         self.keyboard_focus = None;
         self.return_focus_after_press = false;
-        // 菜单或更多关闭后可退回普通钩子，普通钩子失败后不再为同一展开体逐帧重试。
+        // 菜单或更多关闭后可退回普通钩子，普通钩子失败后不再为同一展开卡逐帧重试。
         if !pointer_popup {
             self.unobserved_expansion = self.stage.reading_owner().cloned();
         }
@@ -1211,7 +1211,7 @@ impl App {
     }
 
     fn user_expanded(&self) -> bool {
-        // 更多与 Activity 展开体共用阅读保护区和移出到期复核。
+        // 更多与 Activity 展开卡共用阅读保护区和移出到期复核。
         self.stage.more_open() || matches!(self.stage.reading_owner(), Some(Owner::Activity(_)))
     }
 

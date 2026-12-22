@@ -142,10 +142,12 @@ impl<M: TextMeasurer> Stage<M> {
             let segment = self
                 .segments(&hit.blob)
                 .find(|s| Some(s.owner) == hit.owner.as_ref());
-            if (body.presence == Presence::Absorbed
+            // 分离展开后锚点仍可见，但无按钮的锚点焦点应转到卡片的键盘落点。
+            if (hit.control().is_none()
                 || segment.is_some_and(|s| s.rect.width.min(s.rect.height) <= 0.))
                 && let Some(expanded) = self.body(&BlobId::Expanded(anchor))
                 && expanded.owner == hit.owner
+                && expanded.presence == Presence::Live
             {
                 return Some((expanded.contour(self.reduced), Some(expanded.id)));
             }
@@ -234,7 +236,7 @@ impl<M: TextMeasurer> Stage<M> {
             if self.body(&target.id).is_none_or(|b| b.hidden.target == 0.) {
                 continue;
             }
-            if target.segments.is_empty() && !target.absorbed && empty.is_none() {
+            if target.segments.is_empty() && empty.is_none() {
                 empty = Some(Hit {
                     blob: target.id,
                     owner: None,

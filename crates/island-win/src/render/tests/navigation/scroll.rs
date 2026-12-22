@@ -76,7 +76,8 @@ fn editor_hides_cached_reading_text_only_while_the_native_window_is_active() -> 
     d.input(Input::Up(r.midpoint()));
     d.settle();
     assert!(d.stage.editing());
-    assert_eq!(brightest(&mut d)?, 0);
+    // 编辑器激活时正文区只剩宿主面板底色，不再残留阅读态字形或占位提示。
+    assert_eq!(brightest(&mut d)?, panel_bgra()[0]);
     d.input(Input::CancelInteraction);
     d.settle();
     assert_eq!(brightest(&mut d)?, reading);
@@ -115,7 +116,7 @@ fn transient_root_scroll_text_fades_in_above_the_anchor_before_settling() -> Tes
     d.settle();
     let settled = d.capture(None)?;
     let card = d.blob(BlobId::Expanded(Anchor::Dock)).contour.rect();
-    assert_eq!((card.y, card.bottom()), (8., origin.y - 12.));
+    assert_eq!((card.y, card.bottom()), (8., origin.y - 8.));
     assert_eq!(body(&d).0.y, card.y + 20.);
     export_dpi(
         "ISLAND_EXPORT_TRANSIENT_FRAMES",

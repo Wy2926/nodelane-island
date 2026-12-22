@@ -401,14 +401,14 @@ pub enum ViewKind {
         generation: u64,
     },
     Image(Image),
-    /// 等径头像按树序叠放；成员仍是可独立迁移的 View。
+    /// 等径头像按树序叠放；成员仍是可独立过渡的 View。
     AvatarGroup(Arc<[View]>),
     Symbol(Symbol),
     /// Linear progress, value in `[0, 1]`.
     Progress(Progress),
     /// 带缓冲、分段、自定义轨道或不确定态的只读进度条。
     ProgressBar(ProgressBar),
-    /// 展开体内可直接调整的归一化读数。拖动只改变宿主预览，松手才提交。
+    /// 展开卡内可直接调整的归一化读数。拖动只改变宿主预览，松手才提交。
     Slider {
         progress: Progress,
         generation: u64,
@@ -426,7 +426,7 @@ pub enum ViewKind {
         color: Option<Color>,
         generation: u64,
     },
-    /// 整圈进度或开口仪表，中心内容按独立的 View 迁移。
+    /// 整圈进度或开口仪表，中心内容按独立 View 过渡。
     Ring(RingView),
     /// 不确定进度，只声明外观；相位由宿主统一采样。
     Spinner {
@@ -440,7 +440,7 @@ pub enum ViewKind {
     Button {
         child: Box<View>,
         options: Button,
-        /// 回调所属代次，宿主按钮为 0。与视觉迁移的 Key 无关。
+        /// 回调所属代次，宿主按钮为 0。与视觉过渡的 Key 无关。
         generation: u64,
     },
 }

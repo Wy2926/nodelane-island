@@ -55,8 +55,9 @@ fn side_overflow_stays_reachable_when_focus_leaves_the_expanded_slot() {
         delta: 120,
     });
     h.ticks(180);
+    // 分离展开不吸收锚点单元，更多入口仍覆盖被折叠的单元。
     let more = h.stage.segments(&DOCK).last().unwrap();
-    assert_eq!(more.kind, SegmentKind::Overflow(1));
+    assert!(matches!(more.kind, SegmentKind::Overflow(_)));
     let dock = h.blob(&DOCK).contour.rect();
     assert!(dock.y >= 48. && dock.bottom() <= 232., "{dock:?}");
     assert_eq!(
@@ -87,10 +88,10 @@ fn xl_reflows_after_tearing_off_a_side_dock_and_returning_without_an_upsert() {
     h.input(left_down(h.segment_center("timer")));
     h.input(Input::Up(Point::new(400., 120.)));
     let card = open(&mut h);
-    near(card.height, 184.);
+    near(card.height, 182.);
     near(
         h.detached().next().unwrap().contour.rect().y,
-        card.bottom() + 6.,
+        card.bottom() + 8.,
     );
     h.input(Input::ReturnMembers(vec![id("timer")]));
     near(open(&mut h).height, 224.);
@@ -178,14 +179,14 @@ fn side_fallback_readout_and_expansion_keep_the_other_slots_still() {
         );
         near(readout.height, 34.);
         near(readout.midpoint().y, mid.y);
-        let inward = |r: Rect| {
+        let inward = |r: Rect, gap: f32| {
             if pos == DockPosition::LeftCenter {
-                near(r.x, dock.right() + 6.);
+                near(r.x, dock.right() + gap);
             } else {
-                near(r.right(), dock.x - 6.);
+                near(r.right(), dock.x - gap);
             }
         };
-        inward(readout);
+        inward(readout, 6.);
         let sign = (readout.midpoint().x - mid.x).signum();
         for i in 1..=32 {
             h.stage
@@ -206,10 +207,38 @@ fn side_fallback_readout_and_expansion_keep_the_other_slots_still() {
             h.stage.presentation(&id("minimal")),
             Some(Presentation::Expanded)
         );
-        inward(h.blob(&CARD).contour.rect());
+        inward(h.blob(&CARD).contour.rect(), 8.);
         near(h.segment_center("timer").y, top.y);
         near(h.segment_center("icon").y, bottom.y);
         assert_eq!(h.ticks(10), 0);
+    }
+}
+
+#[test]
+fn vertical_dock_expansion_reserves_anchor_gap_and_margins_only_once() {
+    for pos in [DockPosition::LeftCenter, DockPosition::RightCenter] {
+        let mut h = Host::new(false);
+        let work = Rect::new(0., 0., 300., 640.);
+        h.input(Input::Viewport(Viewport {
+            monitor: work,
+            work,
+        }));
+        h.input(Input::DockPosition(pos));
+        h.upsert(snapshot("panel", 1));
+        h.ticks(180);
+        h.input(Input::OpenActivity(id("panel"), true));
+        h.ticks(180);
+        let dock = h.blob(&DOCK).contour.rect();
+        let card = h.blob(&CARD).contour.rect();
+        near(card.width, work.width - 58.);
+        assert!(card.height > 0.);
+        if pos == DockPosition::LeftCenter {
+            near(card.x, dock.right() + 8.);
+            near(card.right(), work.right() - 8.);
+        } else {
+            near(card.right(), dock.x - 8.);
+            near(card.x, work.x + 8.);
+        }
     }
 }
 
@@ -669,7 +698,7 @@ fn taskbar_accepts_return_by_pointer_and_attaches_expansion_inside_work_area() {
     h.ticks(180);
     let card = h.blob(&CARD).contour.rect();
     assert!(card.bottom() <= viewport().work.bottom());
-    near(h.blob(&DOCK).contour.rect().y - card.bottom(), 6.);
+    near(h.blob(&DOCK).contour.rect().y - card.bottom(), 8.);
     h.input(Input::OutsideDown);
     h.ticks(180);
     let away = Point::new(550., 640.);
@@ -910,7 +939,7 @@ fn top_bar_pins_dock_flush_to_monitor_top_and_preserves_work_area_parking() {
     h.input(Input::AutoHideDock(false));
     h.ticks(180);
 
-    // Single-segment Compact sits at y = 0..34, and absorbed expansion stays anchored at y = 0.
+    // Single-segment Compact sits at y = 0..34, and its detached card opens 8 DIP below.
     let mut first = snapshot("first", 2);
     first.views.compact_leading = Some(View::text("timer", TextStyle::Label).key("title"));
     first.views.expanded.center = Some(View::text("timer", TextStyle::Title).key("title"));
@@ -920,11 +949,14 @@ fn top_bar_pins_dock_flush_to_monitor_top_and_preserves_work_area_parking() {
     near(h.blob(&DOCK).contour.rect().height, 34.);
     h.click(h.segment_center("first"));
     h.ticks(180);
-    near(h.blob(&BlobId::Expanded(Anchor::Dock)).contour.rect().y, 0.);
+    near(
+        h.blob(&BlobId::Expanded(Anchor::Dock)).contour.rect().y,
+        42.,
+    );
     h.input(Input::OutsideDown);
     h.ticks(180);
 
-    // Multi-segment expansion keeps the anchor at y = 0..34 and attaches 6 DIP below at y = 40.
+    // Multi-segment expansion keeps the anchor compact and opens the detached card 8 DIP below.
     h.upsert(snapshot("second", 1));
     h.ticks(180);
     h.click(h.segment_center("first"));
@@ -932,7 +964,7 @@ fn top_bar_pins_dock_flush_to_monitor_top_and_preserves_work_area_parking() {
     near(h.blob(&DOCK).contour.rect().y, 0.);
     near(
         h.blob(&BlobId::Expanded(Anchor::Dock)).contour.rect().y,
-        40.,
+        42.,
     );
     h.input(Input::OutsideDown);
     h.ticks(180);

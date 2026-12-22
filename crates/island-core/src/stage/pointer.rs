@@ -77,6 +77,16 @@ impl<M: TextMeasurer> Stage<M> {
         let Some(b) = self.frame.hit(p) else {
             return (None, None);
         };
+        // 入场未过阈值或退场的展开卡不接受指针命中；锚点始终可交互。
+        if b.floating
+            && matches!(b.id, BlobId::Expanded(_))
+            && (b.opacity < CARD_HIT_OPACITY
+                || self
+                    .body(&b.id)
+                    .is_none_or(|body| body.presence != Presence::Live))
+        {
+            return (None, None);
+        }
         // prominent 的锚点仍属于 Island，不能把它当成外部点击，也不能命中普通单元或按钮。
         if !self.allows_input(b.id)
             || b.id.more() && (!self.more_ready(b.id) || b.contour.sdf(p) > 0.)
@@ -356,25 +366,32 @@ impl<M: TextMeasurer> Stage<M> {
     }
 
     fn within_expanded(&self, p: Point) -> bool {
-        let inside = |body: &Body| {
-            body.contour(self.reduced)
-                .rect()
-                .outset(LEAVE_MARGIN)
-                .contains(p.x, p.y)
-        };
+        let reach = |rect: Rect| rect.outset(LEAVE_MARGIN).contains(p.x, p.y);
+        let inside = |body: &Body| reach(body.contour(self.reduced).rect());
         if self.more_open() {
             return self.bodies.iter().any(|b| {
                 b.presence == Presence::Live && (b.id.more() || b.id.dock()) && inside(b)
             });
         }
-        self.bodies
-            .iter()
-            .find(|b| matches!(b.id, BlobId::Expanded(_)) && b.presence == Presence::Live)
-            .is_some_and(|b| {
-                inside(b)
-                    || matches!(&b.id, BlobId::Expanded(a)
-                    if self.body(&BlobId::Anchor(*a)).is_some_and(inside))
-            })
+        let Some(card) = self.bodies.iter().find(|b| {
+            matches!(b.id, BlobId::Expanded(_)) && b.floating && b.presence == Presence::Live
+        }) else {
+            return false;
+        };
+        let card_rect = card.contour(self.reduced).rect();
+        let card_visible = card.opacity.value * card.hidden.value >= CARD_HIT_OPACITY;
+        if card_visible && reach(card_rect) {
+            return true;
+        }
+        let anchor_id = *card.id.anchor();
+        let Some(anchor) = self.body(&BlobId::Anchor(anchor_id)) else {
+            return false;
+        };
+        if anchor.presence != Presence::Live {
+            return false;
+        }
+        let anchor_rect = anchor.contour(self.reduced).rect();
+        reach(anchor_rect) || expansion_corridor(anchor_rect, card_rect).is_some_and(reach)
     }
 
     fn dwell_action(&self) -> Option<DwellAction<'_>> {
@@ -631,7 +648,7 @@ impl<M: TextMeasurer> Stage<M> {
             }
             if taskbar.is_none() {
                 let size = if relayout {
-                    self.capsule(anchor, self.owners(anchor), None).1
+                    self.capsule(anchor, self.owners(anchor)).1
                 } else {
                     self.parks[&id].size
                 };
@@ -653,7 +670,7 @@ impl<M: TextMeasurer> Stage<M> {
                 }
             }
             if crossed {
-                // 锚点已可拖动时，展开体可能仍在收起。结束旧屏的附着和合体，
+                // 锚点已可拖动时，展开卡可能仍在收起。结束旧屏的附着和合体，
                 // 否则同簇画布会横跨两个逻辑工作区，裁掉新屏上的锚点。
                 self.bodies.retain_mut(|b| {
                     if b.bridge.target == Some(anchor) {
@@ -748,9 +765,7 @@ impl<M: TextMeasurer> Stage<M> {
             // 在工作区内部松手时也按最终边重新测量，复用预览的抓取偏移和安全区。
             d.edge = Some(edge);
             self.dock_position = edge.position(viewport.work, p);
-            let size = self
-                .capsule(Anchor::Dock, self.owners(Anchor::Dock), None)
-                .1;
+            let size = self.capsule(Anchor::Dock, self.owners(Anchor::Dock)).1;
             let actual = self.dragged_dock(size).midpoint();
             self.dock_position = if original.taskbar()
                 || edge != original.edge()
@@ -956,7 +971,7 @@ impl<M: TextMeasurer> Stage<M> {
         let drag = self.drag.as_mut().expect("脱离 Blob 拖动中");
         drag.minimal = false;
         let anchor = Anchor::Detached(drag.id);
-        let (_, mut size) = self.capsule(anchor, self.owners(anchor), None);
+        let (_, mut size) = self.capsule(anchor, self.owners(anchor));
         let drag = self.drag.take().expect("脱离 Blob 拖动中");
         let Some(body) = self.body(&BlobId::Anchor(anchor)) else {
             return;
@@ -989,7 +1004,7 @@ impl<M: TextMeasurer> Stage<M> {
             if landing.is_none() && edge.is_some() {
                 // 整条边都放不下时按自由横排重新测量；仅工作区也无处可放才归位。
                 edge = None;
-                size = self.capsule(anchor, self.owners(anchor), None).1;
+                size = self.capsule(anchor, self.owners(anchor)).1;
                 landing = clamp_outside(viewport, zone, center, size, &others);
             }
         }
@@ -1189,7 +1204,7 @@ impl<M: TextMeasurer> Stage<M> {
                 self.feedback();
                 return;
             }
-            // 按钮回调可使展开体换档甚至翻到锚点另一侧。保护原点击点，只抑制移到
+            // 按钮回调可使展开卡换档甚至翻到锚点另一侧。保护原点击点，只抑制移到
             // 指针下的锚点悬停，不打断仍在原位的按钮反馈。
             if let (Owner::Activity(_), BlobId::Expanded(anchor), Some(p)) =
                 (owner, hit.blob, click_point)
@@ -1219,6 +1234,14 @@ impl<M: TextMeasurer> Stage<M> {
                     return;
                 }
                 Some(Owner::Activity(id)) => {
+                    // 临时岛展开后其紧凑锚点保持可见；此时再次点击锚点不收起卡片。
+                    if self.is_transient()
+                        && hit.blob.dock()
+                        && self.arbiter.decision().expanded.as_ref()
+                            == Some(&Owner::Activity(id.clone()))
+                    {
+                        return;
+                    }
                     let before = self.arbiter.decision().expanded.clone();
                     if hit.blob.more() {
                         let seat = WheelSeat::Activity(id.clone());
@@ -1271,6 +1294,47 @@ impl<M: TextMeasurer> Stage<M> {
         if explicit && opened {
             self.pending_editor = self.autofocus();
         }
+    }
+}
+
+/// 锚点与展开卡之间的连接走廊：只覆盖二者之间的透明间隙，不扩展到两侧。
+fn expansion_corridor(anchor: Rect, card: Rect) -> Option<Rect> {
+    if anchor.bottom() <= card.y || card.bottom() <= anchor.y {
+        let (top, bottom) = if anchor.bottom() <= card.y {
+            (anchor.bottom(), card.y)
+        } else {
+            (card.bottom(), anchor.y)
+        };
+        let (left, right) = (anchor.x.max(card.x), anchor.right().min(card.right()));
+        let (x, width) = if right > left {
+            (left, right - left)
+        } else {
+            let width = anchor.width.min(card.width);
+            (
+                (anchor.midpoint().x + card.midpoint().x) * 0.5 - width * 0.5,
+                width,
+            )
+        };
+        Some(Rect::new(x, top, width, (bottom - top).max(0.)))
+    } else if anchor.right() <= card.x || card.right() <= anchor.x {
+        let (left, right) = if anchor.right() <= card.x {
+            (anchor.right(), card.x)
+        } else {
+            (card.right(), anchor.x)
+        };
+        let (top, bottom) = (anchor.y.max(card.y), anchor.bottom().min(card.bottom()));
+        let (y, height) = if bottom > top {
+            (top, bottom - top)
+        } else {
+            let height = anchor.height.min(card.height);
+            (
+                (anchor.midpoint().y + card.midpoint().y) * 0.5 - height * 0.5,
+                height,
+            )
+        };
+        Some(Rect::new(left, y, (right - left).max(0.), height))
+    } else {
+        None
     }
 }
 

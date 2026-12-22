@@ -579,7 +579,7 @@ fn an_on_demand_activity_summoned_into_an_overflowing_dock_gets_a_visible_seat()
 }
 
 #[test]
-fn clicking_minimal_before_hover_migrates_its_visible_view_and_preserves_its_neighbors() {
+fn clicking_minimal_keeps_its_anchor_view_and_opens_detached_card() {
     let mut h = Host::new(651.);
     for rank in 1..=3 {
         let metric = View::ring(0.5, None).key("meter");
@@ -598,6 +598,7 @@ fn clicking_minimal_before_hover_migrates_its_visible_view_and_preserves_its_nei
     }
     h.settle();
     let before = h.kinds();
+    let before_rect = h.member(1).rect;
     assert_eq!(h.member(1).kind, SegmentKind::Minimal);
     let at = h.member(1).rect.midpoint();
     h.input(Input::Down(at, Gesture::Left));
@@ -608,14 +609,15 @@ fn clicking_minimal_before_hover_migrates_its_visible_view_and_preserves_its_nei
         Some(Owner::Activity(id(1)))
     );
     assert_eq!(h.kinds(), before);
-    assert_eq!(h.member(1).rect.width, 0.);
+    assert_eq!(h.member(1).rect, before_rect);
     let mut rings = Vec::new();
     h.stage.draw_commands(|c| {
         if *c.owner == Owner::Activity(id(1)) && matches!(c.paint, Paint::Ring(_)) {
             rings.push(*c.blob);
         }
     });
-    assert_eq!(rings, [BlobId::Expanded(Anchor::Dock)]);
+    assert!(rings.contains(&DOCK));
+    assert!(rings.contains(&BlobId::Expanded(Anchor::Dock)));
 }
 
 fn asymmetric_dock() -> Host {
@@ -1011,7 +1013,7 @@ fn on_demand_overflow_focus_ends_when_the_temporary_member_leaves() {
 }
 
 #[test]
-fn on_demand_overflow_wheel_keeps_the_expanded_slot_but_rotates_the_full_seat() {
+fn on_demand_overflow_wheel_rotates_the_full_seat_while_the_detached_card_stays() {
     let mut h = Host::new(232.);
     h.summon_only(1);
     for rank in 1..=5 {
@@ -1028,8 +1030,20 @@ fn on_demand_overflow_wheel_keeps_the_expanded_slot_but_rotates_the_full_seat() 
         h.settle();
         assert_eq!(h.stage.presentation(&id(rank)), Some(Presentation::Compact));
         assert_eq!(h.stage.presentation(&id(5)), Some(Presentation::Expanded));
-        assert_eq!(h.member(5).kind, SegmentKind::Minimal);
-        assert!(h.dock().width <= viewport(232.).dock_limit());
+        // 分离展开：锚点按可用宽度正常轮换，不预留被吸收的展开槽位；卡片独立保留。
+        assert!(
+            h.stage
+                .frame()
+                .blobs
+                .iter()
+                .any(|b| b.id == BlobId::Expanded(Anchor::Dock) && b.opacity > 0.)
+        );
+        assert!(h.dock().width <= viewport(232.).work.width - 16.);
+        let dock = h.dock();
+        assert!(
+            dock.x >= viewport(232.).work.x + 8.
+                && dock.right() <= viewport(232.).work.right() - 8.
+        );
     }
 }
 
@@ -1100,14 +1114,24 @@ fn ineffective_wheel_keeps_hover_density_and_leaves_the_next_effective_notch_ava
 }
 
 #[test]
-fn narrow_overflow_shares_width_only_between_full_segments_and_reserves_a_minimal_anchor() {
-    let mut h = Host::new(400.);
-    for (rank, width) in [(3, 222.), (2, 120.), (1, 120.)] {
+fn narrow_overflow_shares_width_only_between_full_segments_and_keeps_the_anchor_layout() {
+    let views = |rank| {
+        let width = match rank {
+            3 => 222.,
+            _ => 120.,
+        };
         let mut views = full_width(width);
         views.expanded.center = Some(View::text("Expanded", TextStyle::Title));
-        h.publish_views(rank, views);
+        views
+    };
+    let mut h = Host::new(400.);
+    let mut plain = Host::new(400.);
+    for rank in [3, 2, 1] {
+        h.publish_views(rank, views(rank));
+        plain.publish_views(rank, views(rank));
     }
     h.settle();
+    plain.settle();
     assert_eq!(h.member(2).kind, SegmentKind::Minimal);
     let at = h.member(2).rect.midpoint();
     h.input(Input::Down(at, Gesture::Left));
@@ -1119,22 +1143,36 @@ fn narrow_overflow_shares_width_only_between_full_segments_and_reserves_a_minima
     h.input(Input::Move(Point::new(200., 80.)));
     h.input(Input::Viewport(v));
     h.settle();
+    plain.input(Input::Move(Point::new(200., 80.)));
+    plain.input(Input::Viewport(v));
+    plain.settle();
     assert_eq!(
         h.stage.arbiter().decision().expanded,
         Some(Owner::Activity(id(2)))
     );
-    assert_eq!(
-        h.kinds(),
-        [
-            SegmentKind::Compact,
-            SegmentKind::Minimal,
-            SegmentKind::Overflow(1)
-        ]
-    );
-    close(h.member(2).rect.width, 26.);
-    let dots = h.stage.segments(&DOCK).last().unwrap().rect;
-    close(h.member(3).rect.width, 168. - 16. - 26. - dots.width);
-    close(h.dock().width, 168.);
+    // 分离展开：锚点保持自身按宽度收缩后的布局，不为展开单元保留或吸收槽位。
+    assert_eq!(h.kinds(), plain.kinds());
+    assert!(matches!(h.kinds().last(), Some(SegmentKind::Overflow(_))));
+    close(h.dock().width, plain.dock().width);
+    let layout = |h: &Host| {
+        h.stage
+            .segments(&DOCK)
+            .map(|s| (s.owner.clone(), s.kind, s.rect))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(layout(&h), layout(&plain));
+    // 锚点胶囊保持紧凑宽度，卡片在其外侧留 8 DIP 净距。
+    assert!((1. ..=216.).contains(&h.dock().width));
+    let card = h
+        .stage
+        .frame()
+        .blobs
+        .iter()
+        .find(|b| b.id == BlobId::Expanded(Anchor::Dock))
+        .expect("detached card")
+        .contour
+        .rect();
+    close(card.y, h.dock().bottom() + 8.);
 }
 
 #[test]
@@ -1162,6 +1200,8 @@ fn closed_segments_keep_their_clickable_seam_without_adding_spacing_to_visible_e
             h.publish_views(rank, views);
         }
         h.settle();
+        let before: Vec<_> = h.stage.segments(&DOCK).map(|s| (s.kind, s.rect)).collect();
+        let compact_dock = h.dock();
         let at = h.member(expanded).rect.midpoint();
         h.input(Input::Down(at, Gesture::Left));
         h.input(Input::Up(at));
@@ -1175,22 +1215,21 @@ fn closed_segments_keep_their_clickable_seam_without_adding_spacing_to_visible_e
             .segments(&DOCK)
             .filter(|s| s.rect.width > 0.)
             .collect();
-        assert_eq!(visible.len(), 2);
-        let dock = h.dock();
-        close(visible[0].rect.x - dock.x, 4.);
-        close(visible[1].rect.x - visible[0].rect.right(), 4.);
-        close(dock.right() - visible[1].rect.right(), 4.);
-        let mut circles = Vec::new();
-        h.stage.draw_commands(|c| {
-            if c.blob == &DOCK && matches!(c.paint, Paint::Ring(_)) {
-                circles.push(c.rect)
-            }
-        });
-        circles.sort_by(|a, b| a.x.total_cmp(&b.x));
-        assert_eq!(circles.len(), 4);
-        close(circles[0].x - dock.x, 6.);
-        close(dock.right() - circles[3].right(), 6.);
-        close(circles[2].x - circles[1].right(), 20.);
+        assert_eq!(visible.len(), 3);
+        // 分离展开：锚点完整保留原分段坐标与宽度，不吸收任何单元。
+        assert_eq!(h.dock(), compact_dock);
+        let after: Vec<_> = h.stage.segments(&DOCK).map(|s| (s.kind, s.rect)).collect();
+        assert_eq!(after, before);
+        let card = h
+            .stage
+            .frame()
+            .blobs
+            .iter()
+            .find(|b| b.id == BlobId::Expanded(Anchor::Dock))
+            .expect("detached expanded card")
+            .contour
+            .rect();
+        close(card.y - compact_dock.bottom(), 8.);
         let seam = h.member(expanded).rect.midpoint();
         h.input(Input::Down(seam, Gesture::Left));
         h.input(Input::Up(seam));

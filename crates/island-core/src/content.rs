@@ -205,7 +205,7 @@ impl Track {
     }
 
     fn opacity(&self, body: &Body, hit_test: bool) -> f32 {
-        // 迁移墨迹跨越液桥，不随被吸收的锚点一起淡出。
+        // 迁移墨迹跨附着轮廓过渡，不随退场锚点一起淡出。
         let fill = if self.migrating {
             1.
         } else {
@@ -438,6 +438,8 @@ pub(crate) struct ContentPlan<'a> {
     pub layout: &'a Layout,
     pub center: Point,
     pub accent: Color,
+    /// 分离展开卡：与锚点各自独立渲染，不跨 Blob 迁移墨水。
+    pub detached: bool,
 }
 
 impl ContentPlan<'_> {
@@ -451,7 +453,7 @@ impl ContentPlan<'_> {
     }
 }
 
-/// 展开体全局唯一，页内容和右侧指示器共用一个可打断的连续页坐标。
+/// 展开卡全局唯一，页内容和右侧指示器共用一个可打断的连续页坐标。
 pub(crate) struct Pager {
     pub blob: BlobId,
     pub owner: Owner,
@@ -1024,6 +1026,8 @@ impl Content {
                 // 路径包含 Slot，只能在同一 Presentation 内续接；跨呈现须有显式 Key。
                 let into_page = p.page.is_some() && self.current_page(p);
                 let scroll = matches!(p.paint, Paint::ScrollText(_));
+                // 分离展开卡与锚点同时显示：二者各自独立渲染，不跨 Blob 复用同一 Key。
+                let detached = plan.detached;
                 let same = |t: &Track| {
                     !t.seen
                         && t.owner == *owner
@@ -1033,7 +1037,10 @@ impl Content {
                             || scroll && t.live && t.blob == *blob && t.item.path == p.path)
                         && (t.item.page == p.page
                             || into_page && t.item.page.is_none() && t.blob == *blob)
-                        && (t.blob == *blob || matches!(owner, Owner::Activity(_)))
+                        && (t.blob == *blob
+                            || matches!(owner, Owner::Activity(_))
+                                && !detached
+                                && !matches!(t.blob, BlobId::Expanded(_)))
                 };
                 let index = self
                     .tracks

@@ -13,12 +13,12 @@ local file = ui.text("设计稿 / 冬季作品集 / 海报.pdf", {
 ```
 
 - `style`：`label`、`title`、`subtitle`、`metric`、`kpi`、`caption`。后三种使用等宽数字。
-- `transition`：默认 `fade` 只绘制新文字，透明度从目标值的 72% 恢复至目标值。`numeric` 仅滚动变化的数位，`none` 直接替换同一节点的文字。保留 Key 可在迁移时平滑调整字号。
+- `transition`：默认 `fade` 只绘制新文字，透明度从目标值的 72% 恢复至目标值。`numeric` 仅滚动变化的数位，`none` 直接替换同一节点的文字。保留 Key 可在同一呈现过渡或重排时平滑调整字号。
 - `color`：片段默认继承整段颜色，`highlight` 在可见文字后铺同色浅底。整段共用一个字号、Key 和 Transition。局部样式使 `numeric` 回退为整段淡入；仅更新颜色或高亮时直接重绘。不要拆分 emoji 或组合字符。
 - `lines`：最大行数 1–255，默认 1，受 Slot 和 `frame.h` 限制。Compact 和 Minimal 始终单行。
 - `truncate`：单行省略位置 `tail`（默认）、`head` 或 `middle`。多行或含换行符时只在尾部省略。省略号沿用整段颜色、不高亮，放不下则留空。
 
-每秒变化的读数可用 `ui.text(rate .. " MB/s", { key = "rate", style = "metric", transition = "none" })`。保留 Key；换 Key 是移除和新增。`none` 只控制当前节点的内容更新，不关闭展开、迁移或翻页。[采样图](progress.md#采样图)和[画布](canvas.md)可分别设置直切。
+每秒变化的读数可用 `ui.text(rate .. " MB/s", { key = "rate", style = "metric", transition = "none" })`。保留 Key；换 Key 是移除和新增。`none` 只控制当前节点的内容更新，不关闭展开、内容过渡或翻页。[采样图](progress.md#采样图)和[画布](canvas.md)可分别设置直切。
 
 ## 单行滚动
 
@@ -66,7 +66,7 @@ local log = ("观测点已记录，等待校准。\n"):rep(30)
 local expanded = { size = "l", center = ui.text("观测记录"), bottom = ui.scroll_text(log, { key = "log" }) }
 ```
 
-- `text` 是只读 UTF-8 纯文本，保留换行并自动折行。支持[通用选项](index.md#栈布局)、`style`（默认 `label`）和 `color`，不支持片段、`lines`、`truncate` 或 `transition`。禁止嵌套、用于 Alert 或与 [`ui.pager`](navigation.md#分页) 共用展开体。
+- `text` 是只读 UTF-8 纯文本，保留换行并自动折行。支持[通用选项](index.md#栈布局)、`style`（默认 `label`）和 `color`，不支持片段、`lines`、`truncate` 或 `transition`。禁止嵌套、用于 Alert 或与 [`ui.pager`](navigation.md#分页) 共用展开卡。
 - 每篇文档须有独立的字符串 `key`，在 Expanded 的内容 Slot 中唯一，不能留空、全为空白或含 NUL。当前和上一份文档分别保留阅读位置，追加文字不自动跳到末尾。收起后重置，预览从头显示。
 - 未读段落按需排版，滚动条长度可能随实际行数调整。首次跳到无换行超长段落的深处时，宿主会分批完成排版。
 - 正文可上下拖动，滚轮每格移动三行，到首尾不切岛。Activity 键盘导航时 `↑` / `↓` 逐行，聚焦滑块时优先调值。`PageUp` / `PageDown` 每次一屏并保留一行，最少移动一行。临时岛不抢焦点。

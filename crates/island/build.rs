@@ -46,9 +46,24 @@ fn main() -> Result<(), Box<dyn Error>> {
         .arg(
             r#"
             $ErrorActionPreference = 'Stop'
-            $kits = Get-ItemPropertyValue 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' KitsRoot10
-            $rc = Get-Item (Join-Path $kits 'bin\*\x64\rc.exe') |
-                Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
+            $roots = @()
+            try {
+                $roots += Get-ItemPropertyValue 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' KitsRoot10
+            } catch {}
+            foreach ($base in @(${env:ProgramFiles(x86)}, $env:ProgramFiles)) {
+                if ($base) { $roots += Join-Path $base 'Windows Kits\10' }
+            }
+            $rc = $roots |
+                Where-Object { $_ -and (Test-Path -LiteralPath $_) } |
+                ForEach-Object {
+                    Get-Item -Path (Join-Path $_ 'bin\*\x64\rc.exe') -ErrorAction SilentlyContinue
+                } |
+                Sort-Object { [version]$_.Directory.Parent.Name } -Descending |
+                Select-Object -First 1
+            if (-not $rc) {
+                Write-Error 'Windows SDK rc.exe not found. Install the Windows 10/11 SDK.'
+                exit 1
+            }
             foreach ($file in Get-ChildItem -Filter '*.rc') {
                 & $rc.FullName /nologo $file.Name
                 if ($LASTEXITCODE) { exit $LASTEXITCODE }

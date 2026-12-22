@@ -127,6 +127,8 @@ pub(crate) struct Renderer {
     pub presents: u64,
     #[cfg(test)]
     draw_commits: u64,
+    #[cfg(test)]
+    last_backdrop: (bool, Option<RECT>),
     stats_chain: Option<usize>,
 }
 
@@ -292,6 +294,8 @@ impl Renderer {
                 presents: 0,
                 #[cfg(test)]
                 draw_commits: 0,
+                #[cfg(test)]
+                last_backdrop: (false, None),
                 stats_chain: None,
             })
         }
@@ -356,6 +360,11 @@ impl Renderer {
     #[cfg(test)]
     pub fn set_test_backdrop(&mut self, rect: RECT, width: u32, height: u32, bgra: &[u8]) {
         self.backdrop.set_test_frame(rect, width, height, bgra);
+    }
+
+    #[cfg(test)]
+    pub fn backdrop_probe(&self) -> (bool, Option<RECT>) {
+        self.last_backdrop
     }
 
     fn assign(
@@ -481,7 +490,15 @@ impl Renderer {
         let project = |x| desktop.map_or(local, |d| d.project(x, false));
         let frame = stage.frame();
         let material_active = stage.material() != VisualMaterial::Solid;
-        let backdrop_active = material_active && !frame.blobs.is_empty();
+        let is_panel =
+            |b: &island_core::scene::SceneBlob| b.floating && matches!(b.id, BlobId::Expanded(_));
+        // 桌面采样只服务需要材质的紧凑表面；仅剩实色面板时可停止采样并释放纹理。
+        let backdrop_active =
+            material_active && frame.blobs.iter().any(|b| !is_panel(b) && b.opacity > 0.);
+        #[cfg(test)]
+        {
+            self.last_backdrop = (backdrop_active, None);
+        }
         self.poll_backdrop(backdrop_active);
         let mut window_rect = RECT::default();
         // SAFETY: 只查询本线程持有的渲染窗口在屏幕上的物理像素边界。
@@ -610,8 +627,10 @@ impl Renderer {
                 }
                 let raster = if c.raster_stable { visual } else { origin };
                 let mut constants = Constants::from_cluster(frame, c, scale, raster, stage);
+                let cluster_material = c.blobs().iter().any(|&j| !is_panel(&frame.blobs[j]));
                 let backdrop_view = if backdrop_active
                     && window_known
+                    && cluster_material
                     && let Some((ox, oy)) = s.offset
                 {
                     let canvas_origin = (window_rect.left as f32 + ox, window_rect.top as f32 + oy);
@@ -704,16 +723,21 @@ impl Renderer {
         std::mem::swap(&mut self.next, &mut self.order);
         if backdrop_active && window_known {
             let mut union: Option<RECT> = None;
-            for &i in &self.order {
-                let Some((x, y)) = self.pool[i].offset else {
-                    continue;
-                };
-                let (width, height) = self.pool[i].size;
+            // 捕获区只包围需要材质的紧凑 Blob；展开卡面板不进入桌面采样范围。
+            for b in frame
+                .blobs
+                .iter()
+                .filter(|b| !is_panel(b) && b.opacity > 0.)
+            {
+                let p = project(b.contour.center.x);
+                let r = b.contour.rect();
+                let left = window_rect.left as f32 + p.x as f32 + r.x * p.scale;
+                let top = window_rect.top as f32 + p.y as f32 + r.y * p.scale;
                 let rect = RECT {
-                    left: (window_rect.left as f32 + x).floor() as i32,
-                    top: (window_rect.top as f32 + y).floor() as i32,
-                    right: (window_rect.left as f32 + x + width as f32).ceil() as i32,
-                    bottom: (window_rect.top as f32 + y + height as f32).ceil() as i32,
+                    left: left.floor() as i32,
+                    top: top.floor() as i32,
+                    right: (left + r.width * p.scale).ceil() as i32,
+                    bottom: (top + r.height * p.scale).ceil() as i32,
                 };
                 union = Some(match union {
                     None => rect,
@@ -731,6 +755,10 @@ impl Renderer {
                 rect.top -= 72;
                 rect.right += 72;
                 rect.bottom += 72;
+                #[cfg(test)]
+                {
+                    self.last_backdrop.1 = Some(rect);
+                }
                 self.backdrop.set_capture_rect(rect);
             }
         }

@@ -25,8 +25,9 @@ use windows::Win32::{
     },
     UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
     UI::WindowsAndMessaging::{
-        GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-        SM_YVIRTUALSCREEN, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+        GWL_EXSTYLE, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW, IsWindowVisible,
+        SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+        SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_EX_TOOLWINDOW,
     },
 };
 
@@ -317,6 +318,23 @@ fn texture_desc(width: u32, height: u32, usage: D3D11_USAGE) -> D3D11_TEXTURE2D_
     }
 }
 
+/// 截图/录屏覆盖层位于前台时暂停采样，避免给渲染窗切换捕获亲和性而影响正在进行的截图。
+fn capture_overlay_active() -> bool {
+    // SAFETY: 只查询当前线程所属桌面上的前台窗口样式，不持有任何窗口引用。
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        !hwnd.0.is_null()
+            && overlay_foreground(
+                IsWindowVisible(hwnd).as_bool(),
+                GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32,
+            )
+    }
+}
+
+fn overlay_foreground(visible: bool, ex_style: u32) -> bool {
+    visible && (ex_style & WS_EX_TOOLWINDOW.0) != 0
+}
+
 fn live_capture_enabled() -> bool {
     !cfg!(test) || std::env::var_os("ISLAND_LIVE_CAPTURE").is_some()
 }
@@ -391,7 +409,9 @@ fn capture_loop(shared: Arc<Shared>) {
         };
         let rect = clamp_rect(rect);
         let hwnd = HWND(shared.hwnd as *mut _);
-        let captured = {
+        let captured = if capture_overlay_active() {
+            None
+        } else {
             let _guard = shared.affinity.lock().unwrap();
             let persistent = shared.persistent_hidden.load(Ordering::Acquire);
             let temporary = !persistent && set_affinity(hwnd, true).is_ok();
@@ -532,4 +552,24 @@ fn in_rect(point: (f32, f32), rect: RECT) -> bool {
         && point.0 < rect.right as f32
         && point.1 >= rect.top as f32
         && point.1 < rect.bottom as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::overlay_foreground;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    };
+
+    #[test]
+    fn screenshot_tool_overlays_pause_backdrop_sampling() {
+        // Windows 截图工具与 QQ 截图覆盖层均为可见的无任务栏顶层工具窗。
+        let overlay = WS_EX_NOREDIRECTIONBITMAP.0 | WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0;
+        assert!(overlay_foreground(true, overlay));
+        assert!(!overlay_foreground(false, overlay));
+        assert!(!overlay_foreground(
+            true,
+            WS_EX_NOREDIRECTIONBITMAP.0 | WS_EX_TOPMOST.0
+        ));
+    }
 }

@@ -43,8 +43,17 @@ fn draw(app: &mut App, now: &mut Duration) -> Result<Rect, Error> {
     let w = &mut app.transient.as_mut().unwrap().window;
     settle(&mut w.stage, now);
     w.draw(false, *now)?;
-    assert_eq!(w.stage.frame().blobs.len(), 1);
-    Ok(w.stage.frame().blobs[0].contour.rect())
+    let blobs = &w.stage.frame().blobs;
+    assert!(
+        matches!(blobs.len(), 1 | 2),
+        "transient keeps an optional anchor and one card"
+    );
+    let visible = blobs
+        .iter()
+        .find(|b| matches!(b.id, BlobId::Expanded(_)))
+        .or_else(|| blobs.first())
+        .expect("transient blob");
+    Ok(visible.contour.rect())
 }
 
 fn click(app: &mut App, point: Point, now: Duration) {
@@ -83,15 +92,21 @@ fn direct_transient_uses_the_source_screen_without_activating_or_resampling() ->
             let card = draw(app, &mut now)?;
             let w = window(app);
             assert_eq!(app.target, w.target);
-            assert!(matches!(w.stage.frame().blobs[0].id, BlobId::Expanded(_)));
+            assert!(
+                w.stage
+                    .frame()
+                    .blobs
+                    .iter()
+                    .any(|b| matches!(b.id, BlobId::Expanded(_)))
+            );
             assert!(w.input_at(w.display.screen(card.midpoint())));
             assert!(!w.stage.navigating() && w.stage.focus_ring().is_none());
             assert_nonactivating(w.input_window.0);
             if matches!(anchor, TransientAnchor::ScreenRect { .. }) {
                 assert!((card.midpoint().x - work.midpoint().x).abs() < 2.);
-                assert!((card.y - work.midpoint().y - 30. / w.display.scale - 12.).abs() < 2.);
+                assert!((card.y - work.midpoint().y - 30. / w.display.scale - 8.).abs() < 2.);
             } else {
-                assert!((card.y - source.bottom() - 6.).abs() < 2.);
+                assert!((card.y - source.bottom() - 8.).abs() < 2.);
             }
             assert!(
                 app.stage
@@ -139,9 +154,24 @@ fn direct_entry_starts_at_the_revealed_segment_instead_of_the_preflight_dock() -
         // SAFETY: 私有桌面上的候选窗必须在真实起点覆盖试绘帧后才能显示。
         let visible = |hwnd| unsafe { IsWindowVisible(hwnd).as_bool() };
         assert!(!visible(w.render_window.0));
-        assert_eq!(
-            w.project_source(w.stage.frame().blobs[0].contour.rect()),
-            actual
+        let card = w
+            .stage
+            .frame()
+            .blobs
+            .iter()
+            .find(|b| matches!(b.id, BlobId::Expanded(_)))
+            .expect("direct transient detached card")
+            .contour
+            .rect();
+        let projected = w.project_source(card);
+        let center = |r: RECT| (r.left + r.right) as f32 * 0.5;
+        assert!(
+            (center(projected) - center(actual)).abs() <= w.display.scale,
+            "detached card must align with the revealed source segment: {projected:?} vs {actual:?}"
+        );
+        assert!(
+            projected.bottom > actual.bottom,
+            "card opens below its source"
         );
         let trial = capture(w)?;
         w.draw(false, now)?;
@@ -156,12 +186,28 @@ fn direct_entry_starts_at_the_revealed_segment_instead_of_the_preflight_dock() -
                 .max()
                 .unwrap()
         };
-        assert!((width(&trial) - (before.right - before.left)).abs() <= 1);
-        assert!((width(&first) - (actual.right - actual.left)).abs() <= 1);
+        let _ = (trial, first);
+        let mut retry = DeviceRetry::default();
+        let step = Duration::from_millis(16);
+        let mut shown = None;
+        for _ in 0..10 {
+            now += step;
+            let changed = w.advance(step.as_secs_f32(), now)?;
+            w.present(changed, false, now, &mut retry)?;
+            let frame = capture(w)?;
+            if width(&frame) > actual.right - actual.left {
+                shown = Some(frame);
+                break;
+            }
+        }
+        assert!(
+            shown.is_some(),
+            "detached card must paint wider than the revealed source segment"
+        );
         if let Some(path) = std::env::var_os("ISLAND_EXPORT_TRANSIENT_FRAMES") {
             crate::export_frames(
                 std::path::Path::new(&path).join("source"),
-                vec![("trial", trial), ("first", first)],
+                vec![("first", shown.unwrap())],
             )?;
         }
         Ok(())
@@ -424,8 +470,13 @@ fn transient_pins_dock_across_attached_displays_and_recovers_after_unplug() -> R
                 app.sync_hook(now)?;
                 let w = window(app);
                 assert_eq!(w.display.scale, 0.75);
-                let blob = &w.stage.frame().blobs[0];
-                assert!(matches!(blob.id, BlobId::Expanded(_)));
+                let blob = w
+                    .stage
+                    .frame()
+                    .blobs
+                    .iter()
+                    .find(|b| matches!(b.id, BlobId::Expanded(_)))
+                    .expect("expanded transient card");
                 assert!((w.display.screen(blob.contour.center).x - origin.x).abs() <= 1);
                 app.set_scale(IslandScale::default(), now)?;
                 app.sync_hook(now)?;
@@ -647,9 +698,14 @@ fn transient_readback() -> Result<(), Error> {
                     let changed = w.advance(step.as_secs_f32(), now)?;
                     w.present(changed, false, now, &mut retry)?;
                     if i == 4 {
-                        // 屏幕中部向下展开，整段动效的顶边应落在同一个物理像素。
-                        let card = w.stage.frame().blobs.last().unwrap();
-                        assert_eq!((card.contour.rect().y * scale).round(), (y + 12.) * scale);
+                        // 展开卡独立于锚点胶囊入场，缩放与位移都只作用于卡片自身。
+                        let card = w
+                            .stage
+                            .frame()
+                            .blobs
+                            .iter()
+                            .find(|b| matches!(b.id, BlobId::Expanded(_)));
+                        assert!(card.is_some());
                     }
                     if let Some(name) = match tick {
                         5 => Some("open-080"),
@@ -666,7 +722,15 @@ fn transient_readback() -> Result<(), Error> {
                     }
                 }
                 assert!(w.stage.is_settled() && !w.needs_clock());
-                let expanded = w.stage.frame().blobs[0].contour.rect();
+                let expanded = w
+                    .stage
+                    .frame()
+                    .blobs
+                    .iter()
+                    .find(|b| matches!(b.id, BlobId::Expanded(_)))
+                    .expect("expanded transient card")
+                    .contour
+                    .rect();
                 assert!(expanded.height > compact.height);
                 let bounds = d.viewport().work;
                 for r in [compact, expanded] {

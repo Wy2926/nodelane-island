@@ -37,7 +37,7 @@ island.activity {
 | `p.countdown { key, remaining, style?, color? }` | 有限秒数向上取整，显示 `m:ss` 或 `h:mm:ss`，不按天回绕。负数归零。默认 `metric`，可用 `kpi` 或 `caption` |
 | `p.chip { key, text, icon?, color? }` | 单行状态标签，默认 `p.color.secondary`，过长尾部省略。不能含 ASCII 控制字符或 Unicode 换行符 |
 
-Key 和文案要非空白。刷新或迁移同一行时复用 Key；不同行用不同 Key，避开模板的 `icon`、`title`、`sub`。`p.metric` 的数字固定用 `numeric`，单位用 `fade`。需要直接换字时，改用 [`ui.text` 的 `transition = "none"`](content.md#文字)。
+Key 和文案要非空白。刷新或过渡同一行时复用 Key；不同行用不同 Key，避开模板的 `icon`、`title`、`sub`。`p.metric` 的数字固定用 `numeric`，单位用 `fade`。需要直接换字时，改用 [`ui.text` 的 `transition = "none"`](content.md#文字)。
 
 ## 操作与反馈
 

@@ -116,16 +116,41 @@ fn text_scroll_clips_both_loop_copies_and_highlights_to_the_moving_viewport() ->
             assert_eq!(d.pixel(&seam, p), bgra(Color::ISLAND_BG));
         }
         d.open();
-        d.advance(Duration::from_millis(60));
+        for _ in 0..70 {
+            d.advance(Duration::from_millis(8));
+        }
         let moving = d.capture(None)?;
-        let mut visible = false;
+        let card = d.blob(BlobId::Expanded(Anchor::Dock)).contour;
+        let mut checked = false;
+        let mut seen = (false, false);
         d.stage.draw_commands(|c| {
-            if c.migrating && c.text_offset.is_some() {
-                assert!((c.rect.width - c.layout_size.width * c.scale).abs() > 1.);
-                visible = ends(&moving, c.rect) != (false, false);
+            if matches!(c.blob, BlobId::Expanded(_))
+                && matches!(c.paint, Paint::Text(_))
+                && c.text_offset.is_some()
+            {
+                checked = true;
+                for (i, &[_, g, red, _]) in moving.bgra.as_chunks::<4>().0.iter().enumerate() {
+                    let x = moving.left + (i as u32 % moving.width) as i32;
+                    let y = moving.top + (i as u32 / moving.width) as i32;
+                    let p = Point::new((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale);
+                    if card.sdf(p) >= 0. || red.abs_diff(g) <= 16 {
+                        continue;
+                    }
+                    assert!(
+                        c.rect.outset(1. / scale).contains(p.x, p.y),
+                        "card text ink must clip to its moving viewport: {p:?} outside {:?}",
+                        c.rect
+                    );
+                    seen.0 |= red > g;
+                    seen.1 |= g > red;
+                }
             }
         });
-        assert!(visible);
+        assert!(checked, "detached card has its own scrolling title");
+        assert!(
+            seen != (false, false),
+            "card title highlight must be visible"
+        );
         export_dpi(
             "ISLAND_EXPORT_TEXT_SCROLL_FRAMES",
             scale,

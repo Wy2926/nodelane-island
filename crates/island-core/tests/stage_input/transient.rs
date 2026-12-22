@@ -109,7 +109,11 @@ fn work_area_pivot_pins_both_axes_through_reversal_and_limits_fill() {
             StageEvent::TransientLayout(id("panel"), Size::new(1428., 738.)),
             StageEvent::TransientExpanded(id("panel")),
         ]));
-        // 从右上支点向左下长出，途中收窄、再打断铺满，始终保持同一支点。
+        // 入场动画只作用于完整卡片；稳定后从右上支点向左下长出，途中收窄、再打断铺满，始终保持同一支点。
+        child.ticks(180);
+        assert!(child.stage.is_settled());
+        near(child.blob(&CARD).contour.rect().right(), 1116.);
+        near(child.blob(&CARD).contour.rect().y, 286.);
         for (extent, ticks) in [
             (None, 18),
             (Some(Extent::Dip(80.)), 9),
@@ -228,8 +232,8 @@ fn work_area_pivot_fits_both_sides_and_recomputes_on_scale_change() {
 fn pointer_and_rect_reserve_a_gap_unless_neither_side_can_fit_a_capsule() {
     let work = Rect::new(0., 0., 952., 512.);
     for (top, bottom, y, height) in [
-        (256, 256, 268., 236.),
-        (232, 312, 8., 212.),
+        (256, 256, 264., 240.),
+        (232, 312, 8., 216.),
         (0, 512, 8., 496.),
     ] {
         let (mut h, mut child) = (Host::new(false), Host::new(false));
@@ -533,7 +537,10 @@ fn activity_anchor_hands_off_only_when_ready_and_expires_with_its_source() {
         assert!(h.stage.sync_transient(&mut child.stage, r, h.now));
         assert_eq!(h.stage.arbiter().decision().expanded, None);
         let card = settled_card(&mut child);
-        assert!(card.bottom() <= r.y - 5.99 || card.y >= r.bottom() + 5.99);
+        assert!(
+            (card.bottom() - (r.y - 8.)).abs() < 0.05 || (card.y - (r.bottom() + 8.)).abs() < 0.05,
+            "source={r:?} card={card:?}"
+        );
         for active in [true, false] {
             let mut a = manual("source", 1);
             a.active = active;
@@ -543,6 +550,103 @@ fn activity_anchor_hands_off_only_when_ready_and_expires_with_its_source() {
         assert!(h.stage.anchor_for(&id("source")).is_some());
         h.input(Input::Command(HostCommand::End(id("source"))));
         assert!(h.stage.transient().is_none());
+    }
+}
+
+#[test]
+fn compact_work_area_keeps_gap_and_fits_short_work_area() {
+    let (mut h, mut child) = (Host::new(false), Host::new(false));
+    let work = Rect::new(0., 0., 392., 216.);
+    let view = Viewport {
+        monitor: work,
+        work,
+    };
+    h.input(Input::Viewport(view));
+    child.input(Input::Viewport(view));
+    let mut t = panel(TransientAnchor::WorkArea {
+        align: Point::new(0.5, 0.),
+        pivot: Point::new(0.5, 0.),
+    });
+    t.initial = TransientStart::Compact;
+    t.views.compact_leading = Some(View::text("译", TextStyle::Label).key("label"));
+    let root = t.root.as_mut().unwrap();
+    root.min = Size::default();
+    root.max = Size::new(f32::MAX, f32::MAX);
+    root.width = Extent::Fraction(1.);
+    root.height = Extent::Fraction(1.);
+    let point = Point::new(196., 108.);
+    h.input(Input::Command(HostCommand::Transient(t)));
+    assert!(sync(&mut h, &mut child, point));
+    h.stage.drain_events().for_each(drop);
+    child.ticks(180);
+    let chip = child.blob(&DOCK).contour.rect();
+    assert!(chip.y >= work.y + 8. && chip.bottom() <= work.bottom() - 8.);
+    child.click(chip.midpoint());
+    assert!(sync(&mut h, &mut child, point));
+    child.ticks(180);
+    let card = child.blob(&CARD).contour.rect();
+    assert!(card.y > chip.bottom(), "card={card:?} chip={chip:?}");
+    near(card.y - chip.bottom(), 8.);
+    assert!(card.x >= work.x + 8. && card.right() <= work.right() - 8.);
+    assert!(card.bottom() <= work.bottom() - 8.);
+    assert!(card.height > 34.);
+}
+
+#[test]
+fn compact_pointer_and_screen_rect_short_work_area_keep_gap() {
+    let work = Rect::new(0., 0., 392., 216.);
+    let point = Point::new(196., 108.);
+    let screen = TransientAnchor::ScreenRect {
+        left: 180,
+        top: 80,
+        right: 212,
+        bottom: 112,
+    };
+    for (anchor, origin) in [
+        (
+            TransientAnchor::Pointer,
+            Rect::new(point.x, point.y, 0., 0.),
+        ),
+        (screen, Rect::new(180., 80., 32., 32.)),
+    ] {
+        let (mut h, mut child) = (Host::new(false), Host::new(false));
+        let view = Viewport {
+            monitor: work,
+            work,
+        };
+        h.input(Input::Viewport(view));
+        child.input(Input::Viewport(view));
+        let mut t = panel(anchor);
+        t.initial = TransientStart::Compact;
+        t.views.compact_leading = Some(View::text("译", TextStyle::Label).key("label"));
+        let root = t.root.as_mut().unwrap();
+        root.min = Size::default();
+        root.max = Size::new(f32::MAX, f32::MAX);
+        root.width = Extent::Fraction(1.);
+        root.height = Extent::Fraction(1.);
+        h.input(Input::Command(HostCommand::Transient(t)));
+        assert!(h.stage.sync_transient(&mut child.stage, origin, h.now));
+        h.stage.drain_events().for_each(drop);
+        child.ticks(180);
+        let chip = child.blob(&DOCK).contour.rect();
+        child.click(chip.midpoint());
+        h.now = h.now.max(child.now);
+        child.now = h.now;
+        assert!(h.stage.sync_transient(&mut child.stage, origin, h.now));
+        child.ticks(180);
+        let card = child.blob(&CARD).contour.rect();
+        let gap = if card.y > chip.y {
+            card.y - chip.bottom()
+        } else {
+            chip.y - card.bottom()
+        };
+        near(gap, 8.);
+        assert!(
+            card.bottom() <= chip.y || card.y >= chip.bottom(),
+            "card={card:?} chip={chip:?}"
+        );
+        assert!(card.y >= work.y + 8. && card.bottom() <= work.bottom() - 8.);
+        assert!(card.x >= work.x + 8. && card.right() <= work.right() - 8.);
     }
 }
 
@@ -562,7 +666,7 @@ pub(super) fn sync(h: &mut Host, child: &mut Host, point: Point) -> bool {
 }
 
 #[test]
-fn compact_key_migrates_to_a_root_or_selects_the_mapped_page() {
+fn compact_key_keeps_its_own_copy_or_selects_the_mapped_page() {
     let point = Point::new(600., 400.);
     for paged in [false, true] {
         let (mut h, mut child) = (Host::new(false), Host::new(false));
@@ -595,8 +699,17 @@ fn compact_key_migrates_to_a_root_or_selects_the_mapped_page() {
                 child
                     .stage
                     .draw_commands(|c| copies += usize::from(c.node == &key && c.opacity > 0.));
-                assert_eq!(copies, 1);
+                // 分离展开不跨 Blob 迁移：退场胶囊与卡片最多各保留一份，稳定后仅卡片保留。
+                assert!(copies <= 2);
             }
+        }
+        if !paged {
+            let mut copies = 0;
+            child
+                .stage
+                .draw_commands(|c| copies += usize::from(c.node == &key && c.opacity > 0.));
+            // 分离展开不跨 Blob 迁移：锚点紧凑视图与展开卡各保留一份。
+            assert_eq!(copies, 2);
         }
         child.click(button::center(&child));
         assert!(sync(&mut h, &mut child, point));
@@ -648,10 +761,17 @@ fn pins_the_capsule_and_expansion_on_the_same_side_without_moving_the_dock() {
             );
             let card = child.blob(&CARD).contour.rect();
             near(card.height, 260.);
+            // 分离展开：卡片与保留的胶囊锚点留 8 DIP 净距，位于指针同侧。
             if point.y < chip.y {
-                near(chip.y, card.y);
+                assert!(
+                    (card.y - (chip.bottom() + 8.)).abs() < 0.05,
+                    "pt={point:?} chip={chip:?} card={card:?}"
+                );
             } else {
-                near(chip.bottom(), card.bottom());
+                assert!(
+                    (card.bottom() - (chip.y - 8.)).abs() < 0.05,
+                    "pt={point:?} chip={chip:?} card={card:?}"
+                );
             }
             for rect in [chip, card] {
                 assert!(rect.x >= work.x + 8. && rect.right() <= work.right() - 8.);
@@ -708,8 +828,14 @@ fn reduced_expansion_keeps_new_labels_and_actions_inside_the_moving_contour() {
             child.now += Duration::from_millis(16);
             child.stage.advance(0.016, child.now);
             let contour = child.blob(&CARD).contour;
-            let card = contour.rect().outset(0.01);
-            assert!(card.contains(chip.x, chip.y) && card.contains(chip.right(), chip.bottom()));
+            let card = contour.rect();
+            // 分离展开：卡片收拢时不覆盖保留的胶囊锚点。
+            assert!(
+                card.bottom() <= chip.y + 0.01 || card.y >= chip.bottom() - 0.01,
+                "bottom={} y={} chip={chip:?} card={card:?}",
+                card.bottom(),
+                card.y
+            );
             child.stage.draw_commands(|c| {
                 if *c.blob == CARD
                     && (matches!(c.paint, Paint::Text(_) | Paint::Symbol(_))
@@ -720,14 +846,23 @@ fn reduced_expansion_keeps_new_labels_and_actions_inside_the_moving_contour() {
                             assert!(contour.sdf(Point::new(x, y)) <= 0.);
                         }
                     }
-                    if frame == close_at {
-                        assert!(frame != 32 || c.opacity > 0.99);
+                    if frame == close_at && close_at != 32 {
                         shown.insert(c.node.clone(), c.rect);
                     }
                 }
             });
         }
         if close_at == 32 {
+            // 新入场弹簧在 32 帧处仍需继续收敛，稳定后再记录退场对照矩形。
+            child.ticks(180);
+            child.stage.draw_commands(|c| {
+                if *c.blob == CARD
+                    && (matches!(c.paint, Paint::Text(_) | Paint::Symbol(_))
+                        || c.interactive && matches!(c.paint, Paint::Button(_)))
+                {
+                    shown.insert(c.node.clone(), c.rect);
+                }
+            });
             assert_eq!(shown.len(), 4);
             assert_eq!(child.ticks(10), 0);
         }
@@ -770,7 +905,8 @@ fn a_short_first_view_grows_upwards_in_place_when_the_result_arrives() {
         h.input(Input::Command(HostCommand::UpdateTransient(a.clone())));
         assert!(sync(&mut h, &mut child, point));
         let card = settled_card(&mut child);
-        near(card.bottom(), chip.bottom());
+        // 卡片保留胶囊锚点并留 8 DIP 净距，向指针反向（此处向上）生长。
+        near(card.bottom(), chip.y - 8.);
         near(card.height, tier.dimensions(viewport().monitor.width).1);
     }
 }

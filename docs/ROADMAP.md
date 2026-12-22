@@ -21,13 +21,13 @@
 
 ## Phase 1 — 核心体验
 
-- `island-core`：View 树、栈布局、`TextMeasurer`、Key 差分、内容过渡（numeric / blur / fade）、迁移身份匹配。
-- 显示模型（[ADR-0008](adr/0008-display-model-channels-attached-expansion.md)）：Activity / Alert 模型、Channel 用户策略、两层 Arbiter（锚点层 / 展开层、peek / banner / prominent 抢占与排队）；compact / 同舱 minimal / expanded（S/M/L/XL）全部 Presentation；锚点 + 定点附着展开体与液态迁移。
+- `island-core`：View 树、栈布局、`TextMeasurer`、Key 差分、内容过渡（numeric / blur / fade）、同呈现身份匹配。
+- 显示模型（[ADR-0008](adr/0008-display-model-channels-attached-expansion.md)、[ADR-0017](adr/0017-detached-solid-expanded-panels.md)）：Activity / Alert 模型、Channel 用户策略、两层 Arbiter（锚点层 / 展开层、peek / banner / prominent 抢占与排队）；compact / 同舱 minimal / expanded（S/M/L/XL）全部 Presentation；锚点胶囊 + 独立实色展开卡、固定 `8 DIP` 净距（无液桥、无锚点吸收、无跨 Blob 迁移）。
 - 无缝多单元融合与全桌面液桥（[ADR-0010](adr/0010-seamless-multi-segment-fusion.md)）：单条连续纯黑胶囊无缝承载 `1..N` 个单元（宽裕上限 `work_w - 288`、纯黑留白零分割线、悬停同心浅底、超限同舱精简与悬停舒展）；左键撕出单 Activity、右键/`Alt`+左键整条平移 Detached Blob、桌面任意两个胶囊间靠近拉桥与无缝合体；按分组持久化有序 Placement（持久化线程）；覆盖显示器的渲染窗口、逻辑坐标覆盖工作区的输入窗口与按簇交换链，实测回填 ADR-0010（现行输入窗矩形随交互区域收紧）。
 - DirectWrite 文本、图像、系统图标字形、进度与环。
 - 用 Rust 硬编码的假 Activity 与假 Alert（含各打扰等级与 Channel 策略组合）驱动全部状态（尚无插件）。
 
-退出条件：视觉规格中的每一条状态转场（含 2.6 拖动脱离与融合、2.7 附着展开与迁移、2.8 Alert 等级；全屏相关条目以模拟 Hidden 上下文验证）都可复现，且与规格数值一致（设计 + QA 共同验收）；core 测试覆盖弹簧、布局、两层仲裁与抢占、迁移身份匹配、液桥状态与 Placement 钳制；16 个 Detached Blob 同时运动时 UI 线程 p99 < 2 ms，全部静止后 0 帧。
+退出条件：视觉规格中的每一条状态转场（含 2.6 拖动脱离与融合、2.7 分离展开与内容过渡、2.8 Alert 等级；全屏相关条目以模拟 Hidden 上下文验证）都可复现，且与规格数值一致（设计 + QA 共同验收）；core 测试覆盖弹簧、布局、两层仲裁与抢占、同呈现内容过渡身份匹配、液桥状态与 Placement 钳制；16 个 Detached Blob 同时运动时 UI 线程 p99 < 2 ms，全部静止后 0 帧。
 
 ## Phase 2 — 插件运行时
 

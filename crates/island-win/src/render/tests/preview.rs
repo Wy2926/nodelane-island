@@ -9,6 +9,10 @@ use island_core::{
 };
 use std::sync::Arc;
 
+fn panel_blue(alpha: f32) -> u8 {
+    (f32::from(panel_bgra()[0]) * (1. - alpha) + 255. * alpha).round() as u8
+}
+
 #[test]
 fn preview_image_fit_and_avatar_masks_use_the_actual_slot_without_a_window() -> Result<()> {
     let _apartment = Apartment::init()?;
@@ -203,39 +207,36 @@ fn ring_and_gauge_keep_gaps_and_partial_arcs_at_fractional_dpi() -> Result<()> {
             let image = renderer.pixels(&response, Expanded, Some(Banner), scale, f32::MAX)?;
             let stride = image.width as usize;
             let pixels = image.bgra.as_chunks::<4>().0;
-            let top = pixels
-                .chunks_exact(stride)
-                .position(|row| row[stride / 2][3] == 255)
+            let rows: Vec<_> = pixels.chunks_exact(stride).collect();
+            // 提醒浮卡保留上方 96 DIP 宽的 Idle 锚点；按行宽定位展开卡片的顶边。
+            let top = rows
+                .iter()
+                .position(|row| {
+                    row.iter().filter(|p| p[3] == 255).count() > (140. * scale) as usize
+                })
                 .unwrap();
-            // M 顶行的圆心距展开体中心 ±142 DIP，纵向距顶 46 DIP。
+            // M 顶行的圆心距展开卡中心 ±142 DIP，纵向距顶 46 DIP。
             let sample = |dx: f32, angle: f32, radius: f32| {
                 let (sin, cos) = angle.to_radians().sin_cos();
                 let x = (stride as f32 * 0.5 + (dx + radius * sin) * scale).floor() as usize;
                 let y = top + ((46. - radius * cos) * scale).floor() as usize;
                 pixels[y * stride + x][0]
             };
-            let ink = if value > 0. {
-                255
-            } else {
-                Color::SURFACE_SUBTLE.a
-            };
-            let rest = if value == 1. {
-                255
-            } else {
-                Color::SURFACE_SUBTLE.a
-            };
+            let subtle = f32::from(Color::SURFACE_SUBTLE.a) / 255.;
+            let ink = if value > 0. { 255 } else { panel_blue(subtle) };
+            let rest = if value == 1. { 255 } else { panel_blue(subtle) };
             // 仪表在半量时越过 12 点；同一个像素不能因两层遮罩各抗锯齿一次而变暗。
             assert_eq!(sample(-142., 0., 25.), ink);
             assert_eq!(sample(-142., 270., 25.), ink);
             assert_eq!(sample(-142., 90., 25.), rest);
-            assert_eq!(sample(-142., 180., 25.), 0);
-            assert_eq!(sample(-142., 270., 20.), 0);
+            assert_eq!(sample(-142., 180., 25.), panel_bgra()[0]);
+            assert_eq!(sample(-142., 270., 20.), panel_bgra()[0]);
             // 从右侧逆时针，62.5% 时第三段只填一半；即使满值也保留缝隙。
             assert_eq!(sample(142., 45., 25.), ink);
             assert_eq!(sample(142., 250., 25.), ink);
             assert_eq!(sample(142., 205., 25.), rest);
             if scale == 2. {
-                assert_eq!(sample(142., 3., 25.), 0);
+                assert_eq!(sample(142., 3., 25.), panel_bgra()[0]);
             }
         }
     }
@@ -280,12 +281,12 @@ fn round_dials_extend_both_ends_without_dots_or_double_ink() -> Result<()> {
         for (gauge, value) in [(false, 0.25), (false, 0.99), (true, 0.5), (true, 1.)] {
             let image = render(gauge, true, value, scale)?;
             let stride = image.width as usize;
-            let top = image
-                .bgra
-                .as_chunks::<4>()
-                .0
-                .chunks_exact(stride)
-                .position(|row| row[stride / 2][3] == 255)
+            let rows: Vec<_> = image.bgra.as_chunks::<4>().0.chunks_exact(stride).collect();
+            let top = rows
+                .iter()
+                .position(|row| {
+                    row.iter().filter(|p| p[3] == 255).count() > (140. * scale) as usize
+                })
                 .unwrap();
             let at = |x: f32, y: f32| {
                 let x = (stride as f32 * 0.5 + (x - 142.) * scale) as usize;
@@ -296,11 +297,11 @@ fn round_dials_extend_both_ends_without_dots_or_double_ink() -> Result<()> {
                 // 逆时针仪表半量指向正上，满量时粗圆头也不能在底部相交。
                 assert!(at(16., 0.) > 120 && at(-5., -16.) > 120);
                 assert_eq!(at(-16., 0.) > 120, value == 1.);
-                assert_eq!(at(0., 11.), 0);
+                assert!(at(0., 11.) <= panel_bgra()[0] + 2);
             } else if value == 0.99 {
                 // 两个半圆交界处不能漏出背轨，重叠圆头也只能合成一次透明度。
                 assert!(at(0., 23.) > 120 && at(0., -23.) > 120);
-                assert!(image.bgra.as_chunks::<4>().0.iter().all(|p| p[0] <= 142));
+                assert!(image.bgra.as_chunks::<4>().0.iter().all(|p| p[0] <= 150));
                 // 125% 时右缘覆盖半个物理像素，不能只剩背轨。
                 if scale == 1.25 {
                     assert!(at(28., 0.) > 45);
@@ -383,7 +384,7 @@ fn progress_keeps_plain_pixels_and_separates_buffer_gaps_and_track() -> Result<(
         &row[width / 2 - 340..width / 2 + 340]
     }
     let row = track_row(&segmented, accent);
-    assert_eq!(row[169], [0, 0, 0, 255]);
+    assert_eq!(row[169], panel_bgra());
     assert_eq!(row[210], bgra(accent));
     assert_eq!(row[300], row[380]);
     assert!(track.b < row[300][0] && row[300][0] < accent.b);
@@ -656,7 +657,7 @@ fn text_progress_sweeps_visible_runs_in_reading_order_and_steps_only_after_zero(
                 .as_chunks::<4>()
                 .0
                 .iter()
-                .all(|&[b, _, r, _]| u16::from(b) + u16::from(r) <= 130)
+                .all(|&[b, _, r, _]| u16::from(b) + u16::from(r) <= 150)
         );
     }
     let zero = render("MMMMMM", 0., TextReveal::Step, None)?;
@@ -849,8 +850,9 @@ fn wrapped_highlight_inherits_color_and_stops_at_the_last_visible_line() -> Resu
         .0
         .chunks_exact(pixels.width as usize)
         .filter(|row| {
-            row.iter()
-                .any(|&[b, g, r, _]| b < 22 && (40..=43).contains(&g) && r < 13)
+            row.iter().any(|&[b, g, r, _]| {
+                (27..=29).contains(&b) && (47..=49).contains(&g) && (13..=15).contains(&r)
+            })
         })
         .count();
     assert!((178..=182).contains(&rows), "{rows}");
@@ -888,30 +890,53 @@ fn preview_renders_settled_activity_and_alert_pixels_without_a_window() -> Resul
         accent: Some(accent),
     };
 
-    // 故意传入冲突的 Presentation；只有 Activity 的展开体保留未迁移的锚点和液桥。
-    for (form, level, width, height) in [
-        (Compact, None, 168, 34),
-        (Minimal, None, 34, 34),
-        (Expanded, None, 380, 34 + 6 + 84),
-        (Expanded, Some(Peek), 168, 34),
-        (Minimal, Some(Banner), 380, 84),
-        (Compact, Some(Prominent), 480, 260),
+    // 故意传入冲突的 Presentation：活动与提醒都由常驻锚点和独立展开卡组成，中间留 8 DIP 透明间隙；Peek 仍是无缝紧凑。
+    for (form, level, width, runs, gap) in [
+        (Compact, None, 168, vec![34], 0),
+        (Minimal, None, 34, vec![34], 0),
+        (Expanded, None, 380, vec![34, 84], 8),
+        (Expanded, Some(Peek), 168, vec![34], 0),
+        (Minimal, Some(Banner), 380, vec![24, 84], 8),
+        (Compact, Some(Prominent), 480, vec![24, 260], 8),
     ] {
         let image = renderer.pixels(&response, form, level, 1., f32::MAX)?;
         let stride = image.width as usize;
         let pixels = image.bgra.as_chunks::<4>().0;
-        let rows = pixels.chunks_exact(stride);
+        let rows: Vec<_> = pixels.chunks_exact(stride).collect();
         let widest = rows
-            .clone()
+            .iter()
             .map(|row| row.iter().filter(|p| p[3] == 255).count())
             .max();
-        let mut center = rows.map(|row| row[stride / 2]).filter(|p| p[3] == 255);
-        assert_eq!(
-            (widest, center.clone().count()),
-            (Some(width), height),
-            "{form:?} {level:?}"
-        );
-        let rim = center.next().unwrap();
+        assert_eq!(widest, Some(width), "{form:?} {level:?}");
+        // 不透明中心行必须分成锚点/卡片两段；两段之间恰好 8 行没有实体填充。
+        let mut opaque = Vec::new();
+        let mut start = None;
+        for (y, row) in rows.iter().enumerate() {
+            if row[stride / 2][3] == 255 {
+                start.get_or_insert(y);
+            } else if let Some(first) = start.take() {
+                opaque.push((first, y));
+            }
+        }
+        if let Some(first) = start {
+            opaque.push((first, rows.len()));
+        }
+        let lengths: Vec<_> = opaque.iter().map(|(a, b)| b - a).collect();
+        assert_eq!(lengths, runs, "{form:?} {level:?}");
+        if runs.len() == 2 {
+            let between = opaque[1].0 - opaque[0].1;
+            assert_eq!(between, gap, "{form:?} {level:?}");
+            // 间隙内只有衰减阴影，不得出现不透明实体填充。
+            assert!(
+                rows[opaque[0].1..opaque[1].0]
+                    .iter()
+                    .all(|row| row[stride / 2][3] < 255),
+                "{form:?} {level:?}"
+            );
+        }
+        // 展开卡片的顶边描边取卡片满宽行；提醒的 Idle 锚点更窄，须跳过锚点段。
+        let card_top = opaque.last().map_or(0, |(start, _)| *start);
+        let rim = rows[card_top][stride / 2];
         assert_eq!(rim[1] > rim[0] && rim[0] > rim[2], level == Some(Prominent));
         assert!(
             pixels.contains(&bgra(accent)),
@@ -928,14 +953,17 @@ fn preview_renders_settled_activity_and_alert_pixels_without_a_window() -> Resul
         let stride = image.width as usize;
         assert_eq!(image.height, (128. * scale) as u32);
         let pixels = image.bgra.as_chunks::<4>().0;
-        let mut rows = pixels.chunks_exact(stride);
-        let top = rows.find(|row| row[stride / 2][3] == 255).unwrap();
+        let rows: Vec<_> = pixels.chunks_exact(stride).collect();
+        let top = rows
+            .iter()
+            .position(|row| row.iter().filter(|p| p[3] == 255).count() > stride / 3)
+            .unwrap();
         assert!(
-            top[stride / 4..3 * stride / 4]
+            rows[top][stride / 4..3 * stride / 4]
                 .iter()
                 .all(|p| p[1] > p[0] && p[0] > p[2])
         );
-        assert_eq!(rows.next().unwrap()[stride / 2], [0, 0, 0, 255]);
+        assert_eq!(rows[top + 1][stride / 2], panel_bgra());
     }
 
     Ok(())

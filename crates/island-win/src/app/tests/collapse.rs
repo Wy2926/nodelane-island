@@ -301,8 +301,21 @@ fn banner_resumes_on_mouse_leave_without_an_outside_hook() -> Result<(), Error> 
         |app, _| {
             let id = win_events::push_alert(app, "notice", DEFAULT_ALERT_CHANNEL, Duration::ZERO);
             let deadline = app.stage.arbiter().next_deadline().unwrap();
-            let enter = Duration::from_secs(1);
-            app.advance(enter.as_secs_f32(), enter)?;
+            let mut enter = Duration::ZERO;
+            for _ in 0..180 {
+                enter += Duration::from_millis(7);
+                app.advance(0.007, enter)?;
+                if app.stage.is_settled()
+                    && app
+                        .stage
+                        .frame()
+                        .blobs
+                        .iter()
+                        .any(|b| matches!(b.id, BlobId::Expanded(_)) && b.opacity >= 0.99)
+                {
+                    break;
+                }
+            }
             app.draw(false, enter)?;
             let p = app.stage.frame().blobs.last().unwrap().contour.center;
             CURSOR.set(Some(Some(app.display.screen(p))));
@@ -1609,6 +1622,21 @@ fn fullscreen_deadline_releases_press_or_drag_and_old_region_while_prominent_sta
                 if drag {
                     assert!(!hit(app));
                 }
+                // 入场不透明度未过 0.65 时卡片暂不接收输入；等待浮卡稳定后再点击提醒。
+                for _ in 0..90 {
+                    if app.stage.is_settled()
+                        && app
+                            .stage
+                            .frame()
+                            .blobs
+                            .iter()
+                            .any(|b| matches!(b.id, BlobId::Expanded(_)) && b.opacity >= 0.99)
+                    {
+                        break;
+                    }
+                    now += Duration::from_millis(8);
+                    app.advance(0.008, now)?;
+                }
                 app.draw(false, now)?;
                 assert!(!hit(app));
                 let alert = app
@@ -2329,20 +2357,19 @@ fn primary_reading_margin_is_idle_and_the_deadline_samples_a_silent_return() -> 
 }
 
 #[test]
-fn primary_winevent_observes_exit_from_a_migrated_segments_original_click() -> Result<(), Error> {
+fn primary_winevent_observes_exit_from_a_detached_anchors_original_click() -> Result<(), Error> {
     stationary_click(MonitorPolicy::Primary)
 }
 
 #[test]
-fn cursor_monitor_winevent_observes_exit_from_a_migrated_segments_original_click()
+fn cursor_monitor_winevent_observes_exit_from_a_detached_anchors_original_click()
 -> Result<(), Error> {
     let _device = super::monitor::raw_mouse();
     stationary_click(MonitorPolicy::Cursor)
 }
 
 #[test]
-fn foreground_winevent_observes_exit_from_a_migrated_segments_original_click() -> Result<(), Error>
-{
+fn foreground_winevent_observes_exit_from_a_detached_anchors_original_click() -> Result<(), Error> {
     stationary_click(MonitorPolicy::Foreground)
 }
 
@@ -2356,6 +2383,7 @@ fn stationary_click(policy: MonitorPolicy) -> Result<(), Error> {
         .key("element");
     a.views.compact_leading = Some(element.clone());
     a.views.expanded.center = Some(element);
+    // 分离展开保持锚点紧凑布局不变；原点击所在单元仍在原位，卡片与锚点间隔 8 DIP。
     on_desktop(
         vec![Input::MonitorPolicy(policy), first, activity("second", 1)],
         |desktop| {
@@ -2366,14 +2394,15 @@ fn stationary_click(policy: MonitorPolicy) -> Result<(), Error> {
                 }
                 let dock = BlobId::Anchor(Anchor::Dock);
                 let mut segments = s.stage.segments(&dock);
-                assert!(segments.next().unwrap().rect.width.abs() < 0.01);
-                assert!(segments.next().unwrap().rect.width > 0.);
-                assert!(
-                    !in_region(s, click),
-                    "the input region must shrink past the original click"
-                );
-                assert!(click.x < contour(s, dock).x - 12.);
-                assert!(click.y < contour(s, BlobId::Expanded(Anchor::Dock)).y - 12.);
+                let first = segments.next().unwrap().rect;
+                let second = segments.next().unwrap().rect;
+                assert!(first.width > 0. && second.width > 0.);
+                assert!(first.contains(click.x, click.y));
+                let anchor = contour(s, dock);
+                let card = contour(s, BlobId::Expanded(Anchor::Dock));
+                assert!((card.y - anchor.bottom() - 8.).abs() < 0.05);
+                assert!(in_region(s, click));
+                assert!(click.y <= anchor.bottom());
                 Some((s.now, s.stats.frame, s.presents()))
             });
             thread::sleep(Duration::from_secs(1));
@@ -2390,7 +2419,9 @@ fn stationary_click(policy: MonitorPolicy) -> Result<(), Error> {
                     s.presents()
                 );
             });
-            let outside = Point::new(click.x - 24., click.y);
+            // 锚点单元保持原点击在输入区内；模拟指针离开输入窗后再用 WinEvent 移动到岛外。
+            desktop.read(move |s| mouse_message(s, WM_MOUSELEAVE, click));
+            let outside = Point::new(click.x - 240., click.y);
             let deadline = cross_margin(desktop, outside, None);
             await_collapse(desktop, deadline);
         },

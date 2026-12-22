@@ -470,7 +470,7 @@ impl Arbiter {
             if priority != a.priority {
                 self.dock_order.retain(|id| *id != snapshot.id);
             }
-            // 停止活跃时，展开体和临时岛的来源都延迟到交互结束再归还。
+            // 停止活跃时，展开卡和临时岛的来源都延迟到交互结束再归还。
             if a.snapshot.active
                 && !snapshot.active
                 && (matches!(&self.user_expanded, Some(Owner::Activity(id)) if id == &snapshot.id)
@@ -1044,7 +1044,7 @@ impl Arbiter {
         ) {
             self.end_transient();
         }
-        // 直达首帧已就绪时立即腾出展开位，定位使用迁移墨迹归还后的完整胶囊。
+        // 直达首帧已就绪时立即腾出展开位，定位使用锚点胶囊归还后的完整几何。
         let transient = self.transient.as_ref().is_some_and(|t| {
             t.expanded
                 || t.pending
