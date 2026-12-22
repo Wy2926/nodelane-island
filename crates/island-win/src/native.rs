@@ -28,6 +28,7 @@ pub(crate) const CHECK_DEVICE: u32 = WM_APP + 5;
 pub(crate) const FOCUS_LOST: u32 = WM_APP + 19;
 pub(crate) const EDITOR_CHANGED: u32 = WM_APP + 22;
 const CLASS: PCWSTR = w!("Island.Blob");
+const NON_RUDE: PCWSTR = w!("NonRudeHWND");
 const BASE: WINDOW_EX_STYLE =
     WINDOW_EX_STYLE(WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0);
 
@@ -147,6 +148,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                 PostQuitMessage(0);
                 LRESULT(0)
             }
+            WM_NCDESTROY => {
+                let _ = RemovePropW(hwnd, NON_RUDE);
+                DefWindowProcW(hwnd, msg, w, l)
+            }
             WM_CAPTURECHANGED | WM_CANCELMODE => {
                 let _ = PostMessageW(
                     Some(hwnd),
@@ -198,6 +203,13 @@ impl Drop for DisplayPower {
     }
 }
 
+pub(super) fn windows_above(hwnd: HWND) -> impl Iterator<Item = HWND> {
+    // 每会话最多 65,536 个 USER 句柄，排除自身后以此为界，避免并发重排造成死循环。
+    // SAFETY: 仅读取 USER32 句柄链，窗口被销毁时停止。
+    let previous = |&h: &HWND| unsafe { GetWindow(h, GW_HWNDPREV) }.ok();
+    std::iter::successors(previous(&hwnd), previous).take(u16::MAX as usize)
+}
+
 impl Window {
     pub fn new(title: PCWSTR, style: WINDOW_EX_STYLE, rect: RECT) -> Result<Self> {
         // SAFETY: The class was registered on this thread. No user pointer or menu is passed.
@@ -225,30 +237,31 @@ impl Window {
             // SAFETY: The window has WS_EX_LAYERED and is owned by this thread.
             unsafe { SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)? };
         }
+        if style.contains(WS_EX_LAYERED | WS_EX_TRANSPARENT) {
+            // 渲染窗覆盖虚拟桌面，首次显示前排除 Shell 的全屏判定，避免系统通知误报 QUNS_BUSY。
+            let enabled = HANDLE(std::ptr::without_provenance_mut(1));
+            // SAFETY: 当前线程持有新建的窗口，属性值仅表示 TRUE，不解引用。
+            unsafe { SetPropW(hwnd, NON_RUDE, Some(enabled))? };
+        }
         Ok(window)
     }
 
     #[cfg(any(test, debug_assertions, feature = "dev-tools"))]
     pub fn show(&self) -> Result<()> {
-        self.raise(SWP_SHOWWINDOW)
+        self.place_after(HWND_TOPMOST, SWP_SHOWWINDOW)
     }
 
     pub fn below(&self, foreground: HWND) -> bool {
         // WinUI 可能让普通窗口越过仍带 WS_EX_TOPMOST 的岛，必须查实际 Z 序。
-        // 每会话最多 65,536 个 USER 句柄，排除自身后以此为界，避免并发重排造成死循环。
-        // SAFETY: 只比较 USER32 返回的句柄，前一个窗口消失时结束遍历。
-        let previous = |&hwnd: &HWND| unsafe { GetWindow(hwnd, GW_HWNDPREV) }.ok();
-        std::iter::successors(previous(&self.0), previous)
-            .take(u16::MAX as usize)
-            .any(|hwnd| hwnd == foreground)
+        windows_above(self.0).any(|hwnd| hwnd == foreground)
     }
 
-    pub fn raise(&self, flags: SET_WINDOW_POS_FLAGS) -> Result<()> {
+    pub fn place_after(&self, after: HWND, flags: SET_WINDOW_POS_FLAGS) -> Result<()> {
         // SAFETY: 只调整本线程持有的弹出窗口，不激活、不改变几何。
         unsafe {
             SetWindowPos(
                 self.0,
-                Some(HWND_TOPMOST),
+                Some(after),
                 0,
                 0,
                 0,

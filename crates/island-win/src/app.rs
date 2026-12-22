@@ -371,6 +371,8 @@ impl App {
             self.stage.expire(now);
             self.stage
                 .set_taskbars(self.gaps.iter().filter_map(|bar| d.taskbar(bar)).collect());
+            // 重排通知可能先于新边界到达；Explorer 重建也可能只换 HWND 而不产生新帧。
+            self.sync_taskbar_order(true);
         }
     }
 
@@ -478,21 +480,64 @@ impl App {
         }
     }
 
-    fn raise_if_below(&self, below: impl Fn(&Window) -> bool, confirm: impl FnOnce() -> bool) {
-        // 按绘制窗、输入窗、临时岛的顺序一起恢复，避免能看到却点不到或遮住临时岛。
-        let windows = || {
-            self.surfaces()
-                .filter(|w| w.windows_visible && !w.stage.concealed())
-                .flat_map(|w| [&w.render_window, &w.input_window])
-                // SAFETY: 临时岛退场时输入窗已隐藏，两个 HWND 仍由 UI 线程持有。
-                .filter(|w| unsafe { IsWindowVisible(w.0) }.as_bool())
-        };
-        if windows().any(below) && confirm() {
-            for window in windows() {
-                if let Err(error) = window.raise(SWP_NOREDRAW | SWP_NOSENDCHANGING) {
-                    tracing::warn!(%error, "restoring Island window order failed");
-                }
+    fn visible_windows(&self) -> impl Iterator<Item = &Window> {
+        self.surfaces()
+            .filter(|w| w.windows_visible && !w.stage.concealed())
+            .flat_map(|w| [&w.render_window, &w.input_window])
+            // SAFETY: 临时岛退场时输入窗已隐藏，两个 HWND 仍由 UI 线程持有。
+            .filter(|w| unsafe { IsWindowVisible(w.0) }.as_bool())
+    }
+
+    fn place_windows_after(&self, after: HWND) {
+        // 固定同一插入点，依次放回绘制窗、输入窗和临时岛，后放的在前。
+        for window in self.visible_windows() {
+            if let Err(error) =
+                window.place_after(after, SWP_NOREDRAW | SWP_NOSENDCHANGING | SWP_NOOWNERZORDER)
+            {
+                tracing::warn!(%error, "restoring Island window order failed");
             }
+        }
+    }
+
+    fn sync_taskbar_order(&mut self, desktop_changed: bool) {
+        let (Some(d), Some(watcher)) = (&self.desktop, &mut self.foreground) else {
+            return;
+        };
+        let slots = self
+            .stage
+            .frame()
+            .blobs
+            .iter()
+            .filter(|b| b.interactive)
+            .filter_map(|b| b.taskbar_slot.map(|r| r.midpoint()));
+        let visible =
+            self.windows_visible && !self.stage.concealed() && slots.clone().next().is_some();
+        let occupied = |gap: &taskbar::Gaps| {
+            visible
+                && d.taskbar(gap)
+                    .is_some_and(|bar| slots.clone().any(|p| bar.bounds.contains(p.x, p.y)))
+        };
+        let changed = watcher.track_taskbars(
+            [self.render_window.0, self.input_window.0],
+            self.gaps
+                .iter()
+                .map(|g| if occupied(g) { g.window } else { 0 }),
+        );
+        if !visible || !changed && !desktop_changed {
+            return;
+        }
+        for gap in self.gaps.iter().filter(|g| occupied(g)) {
+            let tray = gap.hwnd();
+            if !self.visible_windows().any(|w| w.below(tray))
+                || !gap.can_reseat(self.render_window.0)
+            {
+                continue;
+            }
+            // 按 taskbar-monitor / NetSpeedTray 插到任务栏正上方，不越过菜单和其他置顶窗。
+            let after = windows_above(tray)
+                .find(|&h| !self.visible_windows().any(|w| w.0 == h))
+                .unwrap_or(HWND_TOPMOST);
+            self.place_windows_after(after);
         }
     }
 
@@ -509,19 +554,22 @@ impl App {
                 &owned
             }
         };
-        if !bars.is_empty() {
-            self.raise_if_below(
-                |w| bars.iter().any(|&(bar, _)| w.below(bar)),
-                || !top_bar::is_interacting(bars),
-            );
+        if !bars.is_empty()
+            && self
+                .visible_windows()
+                .any(|w| bars.iter().any(|&(bar, _)| w.below(bar)))
+            && !top_bar::is_interacting(bars)
+        {
+            self.place_windows_after(HWND_TOPMOST);
         }
     }
 
     fn restore_topmost(&self, foreground: HWND) {
-        self.raise_if_below(
-            |w| w.below(foreground),
-            || keyboard::foreground_window() == foreground,
-        );
+        if self.visible_windows().any(|w| w.below(foreground))
+            && keyboard::foreground_window() == foreground
+        {
+            self.place_windows_after(HWND_TOPMOST);
+        }
     }
 
     fn requested_monitor(&mut self, current: Option<HMONITOR>) -> Option<HMONITOR> {
@@ -775,6 +823,14 @@ impl App {
             }
             let now = input_time(&msg, start);
             self.check_cursor_deadline(now)?;
+            if self
+                .foreground
+                .as_ref()
+                .is_some_and(|w| w.taskbar_reordered(&msg))
+            {
+                self.sync_taskbar_order(true);
+                continue;
+            }
             if let Some(refresh) = self.foreground.as_mut().and_then(|w| w.message(&msg)) {
                 let bars = refresh.then(|| self.sync_top_bars(now));
                 self.sample_foreground_with(now, None, bars.as_deref());
@@ -1707,6 +1763,7 @@ impl App {
         }
         // 临时窗必须先用交接后的实际来源覆盖试绘帧，才能显示。
         self.set_windows_visible(show)?;
+        self.sync_taskbar_order(false);
         let region_changed = self.captured.is_none() && self.update_region()?;
         // 输入窗随交互轮廓移动后，按新的客户区原点重新放置分层编辑子窗。
         if region_changed && self.editor.is_some() {

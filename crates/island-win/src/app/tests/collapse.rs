@@ -1127,6 +1127,113 @@ fn retrying_a_real_hotkey_conflict_swaps_the_binding_only_after_release() -> Res
 }
 
 #[test]
+fn taskbar_reentry_and_external_reorders_restore_both_windows_below_popups() -> Result<(), Error> {
+    desktop_fixture(
+        vec![],
+        |app, name| {
+            let source = win_events::Source::on_desktop(app.input_window.0, Some(name))?;
+            let start = Instant::now();
+            let (_tx, rx) = mailbox::channel(&app.monitor_point)?;
+            let mut now = Duration::ZERO;
+            let mut d = app.display;
+            d.work.bottom = d.rect.bottom - (48. * d.scale) as i32;
+            let desktop = crate::native::Desktop::new(vec![(1, d)]);
+            app.apply_layout(app.target, d, Some(desktop), now)?;
+            app.foreground = Some(foreground::Watcher::start()?);
+            app.stage.handle(activity("timer", 1), now);
+            app.stage.handle(
+                Input::DockPosition(island_core::DockPosition::TaskbarLeft),
+                now,
+            );
+            settle(&mut app.stage, &mut now);
+            app.draw(false, now)?;
+
+            // 私有桌面用子进程的置顶窗模拟 Explorer，先让空隙不足，再恢复。
+            let bounds = d.taskbar_bounds();
+            let tray = source.window;
+            // SAFETY: 只调整私有桌面夹具子进程的测试窗口，不激活。
+            unsafe {
+                SetWindowPos(
+                    tray,
+                    Some(HWND_TOPMOST),
+                    bounds.left,
+                    bounds.top,
+                    bounds.right - bounds.left,
+                    bounds.bottom - bounds.top,
+                    SWP_NOACTIVATE,
+                )?;
+            }
+            // SAFETY: 只查询私有桌面上当前线程的活动窗口。
+            let active = || unsafe { GetActiveWindow() };
+            let before = active();
+            app.gaps.push(taskbar::Gaps {
+                window: tray.0 as usize,
+                bounds,
+                left: bounds.left..bounds.left,
+                right: bounds.right..bounds.right,
+            });
+            app.sync_taskbars(now);
+            assert!(app.render_window.below(tray));
+            app.gaps[0].left.end = bounds.right;
+            app.sync_taskbars(now);
+            app.draw(false, now)?;
+            let point = d.screen(app.stage.frame().blobs[0].contour.center);
+            assert!(point.y >= bounds.top && app.input_at(point));
+            assert!(!app.render_window.below(tray));
+
+            // 拖出期间 UIA 更新，取消后输入区域与原来相同，也必须重新跟踪该屏的任务栏。
+            let outside = POINT {
+                x: point.x,
+                y: d.work.top + 10,
+            };
+            app.pointer_message(&mouse_screen(app, WM_RBUTTONDOWN, point), now)?;
+            app.pointer_message(&mouse_screen(app, WM_MOUSEMOVE, outside), now)?;
+            settle(&mut app.stage, &mut now);
+            assert!(app.captured.is_some() && app.stage.taskbar_slot().is_none());
+            app.sync_taskbars(now);
+            app.draw(false, now)?;
+            app.pointer_message(&mouse_screen(app, CANCEL_PRESS, outside), now)?;
+            settle(&mut app.stage, &mut now);
+            app.draw(false, now)?;
+            assert!(app.stage.taskbar_slot().is_some() && app.input_at(point));
+
+            // 只让子进程改 Z 序，不切前台、不改空隙、不手动调用恢复逻辑。
+            let popup = Window::new(w!("Popup"), WINDOW_EX_STYLE(0), d.work)?;
+            let frames = app.stats.frame;
+            for _ in 0..2 {
+                source.cover_and_wait_for_reorder()?;
+                popup.show()?;
+                assert!(!app.input_at(point));
+                assert!(app.messages(&rx, start, &mut |_| {})?);
+                assert!(app.input_at(point) && !app.render_window.below(tray));
+                assert!(app.input_window.below(popup.0) && app.render_window.below(popup.0));
+                assert_eq!(active(), before);
+            }
+            // Explorer 重建后只有 HWND 变化，空隙与命中区相同也要跟随新窗口。
+            let replacement = Window::new(w!("New taskbar"), WINDOW_EX_STYLE(0), bounds)?;
+            replacement.show()?;
+            assert!(!app.input_at(point));
+            app.gaps[0].window = replacement.0.0 as usize;
+            app.sync_taskbars(now);
+            assert!(app.input_at(point) && replacement.below(app.render_window.0));
+            drop(replacement);
+            app.gaps[0].window = tray.0 as usize;
+            app.sync_taskbars(now);
+            assert_eq!(app.stats.frame, frames);
+
+            // 重排已发生，但处理前空隙失效。不得照旧消息越过任务栏。
+            source.cover_and_wait_for_reorder()?;
+            app.gaps[0].left.end = bounds.left;
+            app.sync_taskbars(now);
+            assert!(app.messages(&rx, start, &mut |_| {})?);
+            assert!(app.render_window.below(tray) && app.input_window.below(tray));
+            Ok(())
+        },
+        |_| {},
+    )
+}
+
+#[test]
 fn foreground_inversion_restores_render_and_input_without_activation() -> Result<(), Error> {
     desktop_fixture(
         vec![],

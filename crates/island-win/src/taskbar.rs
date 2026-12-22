@@ -1,11 +1,11 @@
-//! 任务栏只提供几何快照。UIA 可能跨进程等待 Explorer，所有 COM 对象都留在后台 MTA。
+//! UIA 可能跨进程等待 Explorer，所有 COM 对象都留在后台 MTA。
 use crate::native::{Display, Window};
 use island_core::{DockPosition, geometry::Taskbar};
 use std::{
     mem::ManuallyDrop,
     ops::Range,
     sync::{
-        Arc, Mutex, Weak,
+        Arc, LazyLock, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, SyncSender},
     },
@@ -14,10 +14,14 @@ use std::{
 use windows::{
     Win32::{
         Foundation::*,
-        System::{Com::*, Variant::VARIANT},
+        System::{
+            Com::*,
+            LibraryLoader::{GetModuleHandleW, GetProcAddress},
+            Variant::VARIANT,
+        },
         UI::{Accessibility::*, WindowsAndMessaging::*},
     },
-    core::{Interface, Ref, Result, implement, interface, w},
+    core::{BOOL, Interface, Ref, Result, implement, interface, s, w},
 };
 
 pub(super) const CHANGED: u32 = WM_APP + 21;
@@ -52,12 +56,68 @@ impl Reservation {
 
 #[derive(Clone, PartialEq, Debug)]
 pub(super) struct Gaps {
+    // 跨线程只传窗口标识。Explorer 重建后即使空隙相同也要重新核对 Z 序。
+    pub window: usize,
     pub bounds: RECT,
     pub left: Range<i32>,
     pub right: Range<i32>,
 }
 
-fn measure(uia: &IUIAutomation, root: &IUIAutomationElement, bounds: RECT) -> Result<Option<Gaps>> {
+impl Gaps {
+    pub fn hwnd(&self) -> HWND {
+        HWND(self.window as *mut _)
+    }
+
+    pub fn can_reseat(&self, island: HWND) -> bool {
+        let hwnd = self.hwnd();
+        let mut rect = RECT::default();
+        // SAFETY: 只查 USER32 当前状态，丢弃已隐藏或移位的过期快照。
+        unsafe {
+            IsWindowVisible(hwnd).as_bool()
+                && GetWindowRect(hwnd, &mut rect).is_ok()
+                && rect == self.bounds
+                && shares_topmost_band(island, hwnd)
+        }
+    }
+}
+
+pub(super) fn shares_topmost_band(island: HWND, tray: HWND) -> bool {
+    // NetSpeedTray：全屏时任务栏会降到普通窗口层，开始菜单打开时则可能升入系统专用层。
+    // 两种情况都不能跟随，等待 Shell 自己的下一次重排。
+    // SAFETY: 只读样式，失效的窗口返回 0。
+    (unsafe { GetWindowLongPtrW(tray, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0 != 0)
+        && window_band(tray)
+            .zip(window_band(island))
+            .is_none_or(|(a, b)| a == b)
+}
+
+fn window_band(hwnd: HWND) -> Option<u32> {
+    type GetWindowBand = unsafe extern "system" fn(HWND, *mut u32) -> BOOL;
+    // 非公开的只读查询，系统未导出时仍按公开的窗口样式与 Z 序判断。
+    static QUERY: LazyLock<Option<GetWindowBand>> = LazyLock::new(|| {
+        // SAFETY: user32 随进程常驻；仅按 GetWindowBand 的 x64 ABI 调用该具名导出。
+        unsafe {
+            let dll = GetModuleHandleW(w!("user32.dll")).ok()?;
+            let query = GetProcAddress(dll, s!("GetWindowBand"))?;
+            Some(std::mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                GetWindowBand,
+            >(query))
+        }
+    });
+    let mut band = 0;
+    // SAFETY: HWND 只作查询，输出指向本线程可写的 DWORD。
+    unsafe { (*QUERY)?(hwnd, &mut band) }
+        .as_bool()
+        .then_some(band)
+}
+
+fn measure(
+    uia: &IUIAutomation,
+    root: &IUIAutomationElement,
+    hwnd: HWND,
+    bounds: RECT,
+) -> Result<Option<Gaps>> {
     let mut start = None;
     let mut tray = bounds.right;
     let mut controls = Vec::new();
@@ -111,10 +171,10 @@ fn measure(uia: &IUIAutomation, root: &IUIAutomationElement, bounds: RECT) -> Re
             }
         }
     }
-    Ok(start.map(|s| gaps(bounds, s, tray, &controls)))
+    Ok(start.map(|s| gaps(hwnd, bounds, s, tray, &controls)))
 }
 
-fn gaps(bounds: RECT, start: RECT, tray: i32, controls: &[(RECT, bool)]) -> Gaps {
+fn gaps(hwnd: HWND, bounds: RECT, start: RECT, tray: i32, controls: &[(RECT, bool)]) -> Gaps {
     let mut left = bounds.left;
     let mut right = start.right;
     let mut has_tasks = false;
@@ -133,6 +193,7 @@ fn gaps(bounds: RECT, start: RECT, tray: i32, controls: &[(RECT, bool)]) -> Gaps
         right = tray;
     }
     Gaps {
+        window: hwnd.0 as usize,
         bounds,
         left: left..start.left,
         right: right..tray,
@@ -307,7 +368,7 @@ fn watch(target: HWND, state: Arc<State>, changed: Changed, rx: mpsc::Receiver<(
                 let mut bounds = RECT::default();
                 if IsWindowVisible(hwnd).as_bool()
                     && GetWindowRect(hwnd, &mut bounds).is_ok()
-                    && let Ok(Some(gaps)) = measure(&uia, &root, bounds)
+                    && let Ok(Some(gaps)) = measure(&uia, &root, hwnd, bounds)
                 {
                     next.push(gaps);
                 }
@@ -340,7 +401,15 @@ fn incomplete_taskbar_snapshot_does_not_expose_system_controls() {
         top: 1000,
         bottom: 1048,
     };
-    let measure = |controls: &[(RECT, bool)]| gaps(rect(0, 1920), rect(600, 644), 1680, controls);
+    let measure = |controls: &[(RECT, bool)]| {
+        gaps(
+            HWND::default(),
+            rect(0, 1920),
+            rect(600, 644),
+            1680,
+            controls,
+        )
+    };
     let search = (rect(644, 800), false);
     let tasks = (rect(800, 1176), true);
     let partial = measure(&[(rect(30, 601), false), search]);

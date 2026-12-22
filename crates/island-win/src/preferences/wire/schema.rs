@@ -360,6 +360,7 @@ record!(
     search_errors,
     check_errors,
     filter,
+    total_hits,
     items,
     updates,
     update_count,
@@ -631,6 +632,7 @@ record!(
     compact_vertical,
     plugin_icon,
     minimal,
+    background,
     expanded
 );
 record!(Size, width, height);

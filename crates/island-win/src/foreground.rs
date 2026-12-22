@@ -1,11 +1,15 @@
 //! 同一组前台事件驱动全屏、最大化和置顶顺序检查。
-use crate::{Error, monitor::external_window, native::Window};
+use crate::{
+    Error,
+    monitor::external_window,
+    native::{Window, windows_above},
+};
 use island_core::stage::{Foreground as Context, HidePolicy, WindowMode};
 use std::{
     cell::OnceCell,
     ffi::c_void,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering},
         mpsc,
     },
@@ -27,6 +31,26 @@ use windows::{
 const CHECK: u32 = WM_APP + 12;
 const APPBAR_CALLBACK: u32 = WM_APP + 13;
 const REGISTER_APPBAR: u32 = WM_APP + 14;
+pub(super) const TASKBAR_ORDER: u32 = WM_APP + 24;
+
+#[derive(Default)]
+struct Docked {
+    windows: [usize; 2],
+    bars: Vec<usize>,
+}
+
+impl Docked {
+    fn covered(&self) -> bool {
+        self.bars.iter().any(|&h| h != 0)
+            && self.windows.iter().any(|&w| {
+                let window = HWND(w as *mut _);
+                windows_above(window).any(|h| {
+                    self.bars.contains(&(h.0 as usize))
+                        && crate::taskbar::shares_topmost_band(window, h)
+                })
+            })
+    }
+}
 
 #[derive(Default)]
 struct HookState {
@@ -36,7 +60,9 @@ struct HookState {
     // Only compare HWND identity; a hide or destroy callback can arrive after it is gone.
     sampled_foreground: AtomicPtr<c_void>,
     top_bar_owner: AtomicU64,
-    button_owners: std::sync::Mutex<Vec<usize>>,
+    docked: Mutex<Docked>,
+    reorder_pending: AtomicBool,
+    button_owners: Mutex<Vec<usize>>,
 }
 
 thread_local! {
@@ -192,8 +218,9 @@ pub(super) fn observe(hwnd: HWND, bounds: RECT, policy: &HidePolicy) -> (Context
     (context, !window.dwExStyle.contains(WS_EX_TOPMOST))
 }
 
-const EVENTS: [u32; 10] = [
+const EVENTS: [u32; 11] = [
     EVENT_SYSTEM_FOREGROUND,
+    EVENT_OBJECT_REORDER,
     EVENT_SYSTEM_MINIMIZESTART,
     EVENT_SYSTEM_MINIMIZEEND,
     EVENT_SYSTEM_MOVESIZEEND,
@@ -300,6 +327,27 @@ unsafe extern "system" fn win_event(
         let Some((window, state)) = destination.get() else {
             return;
         };
+        if event == EVENT_OBJECT_REORDER {
+            // taskbar-monitor 的 on_reorder：看桌面重排，不限发起线程；控件重排和正常顺序不唤醒 UI。
+            // SAFETY: 回调在监听线程串行执行；只读桌面句柄，投递无载荷消息。
+            if hwnd == unsafe { GetDesktopWindow() }
+                && !state.reorder_pending.load(Ordering::Acquire)
+                && state
+                    .docked
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .covered()
+            {
+                state.reorder_pending.store(true, Ordering::Release);
+                // SAFETY: 接收窗存活至监听线程退出，UI 在处理消息时复核实时 Z 序。
+                if unsafe { PostMessageW(Some(*window), TASKBAR_ORDER, WPARAM(0), LPARAM(0)) }
+                    .is_err()
+                {
+                    state.reorder_pending.store(false, Ordering::Release);
+                }
+            }
+            return;
+        }
         let sampled = HWND(state.sampled_foreground.load(Ordering::Acquire));
         let owner = state.top_bar_owner.load(Ordering::Acquire);
         let top_bar = top_bar_event(event, object, child, hwnd, event_thread, owner);
@@ -450,6 +498,7 @@ fn watch(ready: &mpsc::SyncSender<Result<u32, Error>>) -> Result<(), Error> {
 pub(super) struct Watcher {
     bar: AppBar,
     hooks: Arc<HookState>,
+    taskbars: Vec<usize>,
     context: Context,
     id: u32,
     thread: Option<thread::JoinHandle<()>>,
@@ -506,6 +555,7 @@ impl Watcher {
         Ok(Self {
             bar,
             hooks,
+            taskbars: Vec::new(),
             context: Context::Normal,
             id,
             thread: Some(thread),
@@ -537,6 +587,29 @@ impl Watcher {
         self.hooks
             .top_bar_owner
             .store((u64::from(tid) << 32) | u64::from(pid), Ordering::Release);
+    }
+
+    pub fn track_taskbars(
+        &mut self,
+        windows: [HWND; 2],
+        bars: impl Iterator<Item = usize> + Clone,
+    ) -> bool {
+        // UIA 快照决定槽位数量，未占用记 0。只在占槽关系变化时加锁发布，动画帧复用原快照。
+        if self.taskbars.iter().copied().eq(bars.clone()) {
+            return false;
+        }
+        self.taskbars.clear();
+        self.taskbars.extend(bars);
+        let mut docked = self.hooks.docked.lock().unwrap_or_else(|e| e.into_inner());
+        docked.windows = windows.map(|h| h.0 as usize);
+        docked.bars.clone_from(&self.taskbars);
+        true
+    }
+
+    pub fn taskbar_reordered(&self, msg: &MSG) -> bool {
+        msg.message == TASKBAR_ORDER
+            && msg.hwnd == self.bar.window.0
+            && self.hooks.reorder_pending.swap(false, Ordering::AcqRel)
     }
 
     pub fn track_buttons(&self, handles: impl Iterator<Item = usize>) {
