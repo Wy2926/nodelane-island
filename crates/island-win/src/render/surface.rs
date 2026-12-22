@@ -20,6 +20,15 @@ use windows::{
     core::{Interface, Result},
 };
 
+/// 表面角色：纯黑外观下展开卡走宿主实色面板，其他材质与紧凑表面共用桌面采样。
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum SurfaceRole {
+    #[default]
+    Compact = 0,
+    Panel = 1,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct Blob {
@@ -34,6 +43,8 @@ pub(super) struct Blob {
     key: [f32; 3],
     contact: [f32; 3],
     pub background: u32,
+    role: SurfaceRole,
+    pad: [u32; 3],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -66,8 +77,12 @@ pub(super) struct Constants {
     flat_edge: f32,
     pub blobs: [Blob; MAX_CLUSTER_BLOBS],
     edges: [Edge; MAX_CLUSTER_BLOBS - 1],
+    /// 背景纹理仿射：xy 为画布局部像素 (0,0) 的输出内 UV，zw 为每像素 UV 步长。
+    backdrop_map: [f32; 4],
+    /// x: VisualMaterial 索引；y: 是否有真实桌面纹理；z: 桌面帧代次；w: 缩放 ×100。
+    style: [u32; 4],
 }
-const _: () = assert!(size_of::<Constants>() == 32 + 8 * 80 + 7 * 16);
+const _: () = assert!(size_of::<Constants>() == 32 + 8 * 96 + 7 * 16 + 32);
 
 impl Constants {
     pub fn from_cluster(
@@ -79,6 +94,12 @@ impl Constants {
     ) -> Self {
         let mut result = Self {
             count: c.blobs().len() as u32,
+            style: [
+                stage.material().index(),
+                0,
+                0,
+                (scale * 100.).round().max(1.) as u32,
+            ],
             ..Default::default()
         };
         // An explicit edge joins the silhouettes even when its smoothing width is zero.
@@ -139,6 +160,12 @@ impl Constants {
                 key: shadow(b.shadows.key),
                 contact: shadow(b.shadows.contact),
                 background,
+                role: if b.floating && matches!(b.id, BlobId::Expanded(_)) {
+                    SurfaceRole::Panel
+                } else {
+                    SurfaceRole::Compact
+                },
+                pad: [0; 3],
             };
         }
         for (slot, e) in result.edges.iter_mut().zip(c.folds()) {
@@ -151,6 +178,13 @@ impl Constants {
             };
         }
         result
+    }
+
+    pub fn apply_backdrop(&mut self, binding: &super::backdrop::Binding) {
+        self.backdrop_map = binding.map;
+        self.style[1] = 1;
+        self.style[2] = binding.generation;
+        self.style[3] = (binding.scale * 100.).round().max(1.) as u32;
     }
 
     pub fn focus(ring: &FocusRing, scale: f32, origin: (f32, f32)) -> Self {

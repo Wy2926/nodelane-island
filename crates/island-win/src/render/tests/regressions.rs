@@ -2,8 +2,7 @@ use super::*;
 use island_core::{
     DockPosition,
     activity::{ExpandedSize, ExpandedViews},
-    geometry::{Contour, Taskbar, smooth_min},
-    scene::Frame,
+    geometry::{Contour, Taskbar},
     view::{DecodedImage, ImageFit, SymbolId},
 };
 use std::sync::Arc;
@@ -271,16 +270,27 @@ fn normal_expanded_button_and_shadow() -> Result<()> {
         let button = button.expect("expanded button");
         let fill = Point::new(button.x + 10., button.midpoint().y);
         let rest = d.capture(None)?;
-        assert_eq!(d.pixel(&rest, fill), [26, 26, 26, 255]);
+        assert_eq!(d.pixel(&rest, fill), over_panel(Color::SURFACE_SUBTLE, 1.));
         let x = (body.midpoint().x * scale) as i32;
+        let top = (body.y * scale).round() as i32;
         let bottom = (body.bottom() * scale).round() as i32;
-        assert!((19..=22).contains(&pixel(&rest, x, bottom - 1)[0]));
-        assert_eq!(pixel(&rest, x, bottom - 2), [0, 0, 0, 255]);
+        // 面板内描边：顶部 #FFFFFF24 → 底部 #FFFFFF0C（单物理像素）。
+        let stroke_top = over_panel(Color::TEXT_PRIMARY, f32::from(0x24u8) / 255.);
+        let stroke_bottom = over_panel(Color::TEXT_PRIMARY, f32::from(0x0Cu8) / 255.);
+        assert!(
+            pixel(&rest, x, top)[0].abs_diff(stroke_top[0]) <= 3,
+            "{scale}"
+        );
+        assert!(
+            pixel(&rest, x, bottom - 1)[0].abs_diff(stroke_bottom[0]) <= 3,
+            "{scale}"
+        );
+        assert_eq!(pixel(&rest, x, bottom - 2), panel_bgra());
         assert!(pixel(&rest, x, bottom + 1)[3] > pixel(&rest, x, bottom + 12)[3]);
         d.input(Input::Move(button.midpoint()));
         d.settle();
         let hover = d.capture(None)?;
-        assert_eq!(d.pixel(&hover, fill), [41, 41, 41, 255]);
+        assert_eq!(d.pixel(&hover, fill), over_panel(Color::SURFACE_HOVER, 1.));
     }
     Ok(())
 }
@@ -461,18 +471,13 @@ fn blur_and_digit_primitive_errors_leave_the_context_reusable() -> Result<()> {
 }
 
 #[test]
-fn migration_draws_one_key_in_the_dock_cluster_and_keeps_other_segments_live() -> Result<()> {
+fn detached_expansion_keeps_the_dock_cluster_and_resident_ink_live() -> Result<()> {
     let mut d = Desktop::new(1.5, false)?;
     d.input(Input::Viewport(Viewport {
         monitor: Rect::new(0., 0., 952., 512.),
         work: Rect::new(0., 0., 952., 464.),
     }));
-    d.stage.set_taskbars(vec![Taskbar {
-        bounds: Rect::new(0., 464., 952., 48.),
-        left: 0.0..400.,
-        right: 600.0..952.,
-    }]);
-    d.input(Input::DockPosition(DockPosition::TaskbarLeft));
+    d.input(Input::DockPosition(DockPosition::TopCenter));
     let tile = |side: f32, color| {
         View::canvas(
             side,
@@ -487,7 +492,7 @@ fn migration_draws_one_key_in_the_dock_cluster_and_keeps_other_segments_live() -
     };
     let other = d.activity("parked", 1, blank_anchor());
     d.restore(vec![other.clone()], 0.77, 0.23);
-    d.activity(
+    let resident = d.activity(
         "resident",
         3,
         ActivityViews {
@@ -496,7 +501,7 @@ fn migration_draws_one_key_in_the_dock_cluster_and_keeps_other_segments_live() -
         },
     );
     let moving = d.activity(
-        "migrating",
+        "expanding",
         2,
         ActivityViews {
             compact_leading: Some(tile(12., 0xff0000)),
@@ -511,10 +516,20 @@ fn migration_draws_one_key_in_the_dock_cluster_and_keeps_other_segments_live() -
     let dock = BlobId::Anchor(Anchor::Dock);
     let expanded = BlobId::Expanded(Anchor::Dock);
     let park = BlobId::Anchor(d.stage.anchor_for(&other).unwrap());
-    // 固定屏幕采样列，跟随实时单元中心取色会漏掉整条或单元的水平漂移。
-    let edge = (d.stage.taskbar_slot().unwrap().x * d.scale).round() as i32;
-    let green = d.stage.segments(&dock).next().unwrap().rect.midpoint().x;
-    let x = ((green - 6.) * d.scale).round() as i32;
+    let slots = |d: &Desktop| {
+        d.stage
+            .segments(&dock)
+            .map(|s| (s.owner.clone(), s.rect))
+            .collect::<Vec<_>>()
+    };
+    let before = slots(&d);
+    let green_mid = d
+        .stage
+        .segments(&dock)
+        .find(|s| *s.owner == island_core::arbiter::Owner::Activity(resident.clone()))
+        .unwrap()
+        .rect
+        .midpoint();
     let source = d
         .stage
         .segments(&dock)
@@ -524,56 +539,65 @@ fn migration_draws_one_key_in_the_dock_cluster_and_keeps_other_segments_live() -
         .midpoint();
     d.input(Input::Down(source, Gesture::Left));
     d.input(Input::Up(source));
-    let mut samples = 0;
+    let mut visible = 0;
     for _ in 0..150 {
         d.advance(Duration::from_millis(7));
         let frame = d.capture(None)?;
-        let y = (d.blob(dock).contour.center.y * d.scale) as i32;
-        assert!(pixel(&frame, edge, y)[3] >= 250);
-        assert!(pixel(&frame, edge - 1, y)[3] < 128);
-        // 抗锯齿可改变边缘覆盖率，首个绿色像素和内部实色不能换列。
-        assert!(pixel(&frame, x - 1, y)[1] < 128 && pixel(&frame, x, y)[1] >= 128);
-        assert_eq!(pixel(&frame, (green * d.scale) as i32, y), [0, 255, 0, 255]);
-        if d.stage.is_settled() {
-            break;
+        // 分离展开：锚点分段坐标与常驻单元墨迹全程不变。
+        let now = slots(&d);
+        assert_eq!(now.len(), before.len());
+        for ((owner, rect), (old_owner, old)) in now.iter().zip(&before) {
+            assert_eq!(owner, old_owner);
+            assert!(
+                (rect.x - old.x).abs() < 0.05
+                    && (rect.y - old.y).abs() < 0.05
+                    && (rect.width - old.width).abs() < 0.05
+                    && (rect.height - old.height).abs() < 0.05,
+                "{owner:?} before={old:?} now={rect:?}"
+            );
         }
-        let mut ink = Vec::new();
+        assert_eq!(d.pixel(&frame, green_mid), [0, 255, 0, 255]);
+        let mut anchor_ink = 0;
+        let mut card_ink = 0;
         d.stage.draw_commands(|c| {
-            if c.migrating
-                && matches!(c.paint, Paint::Canvas(_))
+            if matches!(c.paint, Paint::Canvas(_))
                 && c.owner == &island_core::arbiter::Owner::Activity(moving.clone())
             {
-                ink.push(c.rect.midpoint());
+                let p = c.rect.midpoint();
+                if *c.blob == dock && d.blob(dock).contour.sdf(p) < -0.5 {
+                    anchor_ink += 1;
+                }
+                if *c.blob == expanded && d.blob(expanded).contour.sdf(p) < -0.5 && c.opacity > 0.8
+                {
+                    let red = d.pixel(&frame, p);
+                    assert!(
+                        red[2] > 180 && red[1] < 80 && red[0] < 80,
+                        "detached card must render its own tile: {red:?}"
+                    );
+                    card_ink += 1;
+                }
             }
         });
-        let [p] = ink.as_slice() else {
-            assert!(ink.is_empty(), "duplicate migrating tile");
-            continue;
-        };
-        if [dock, expanded]
-            .iter()
-            .any(|&id| d.blob(id).contour.sdf(*p) < -2.)
-        {
-            let red = d.pixel(&frame, *p);
-            assert!(
-                red[2] > 245 && red[1] < 5 && red[0] < 5,
-                "lost migrating ink at {p:?}: {red:?}"
-            );
-            samples += 1;
+        assert_eq!(anchor_ink, 1, "anchor keeps its compact tile");
+        if card_ink > 0 {
+            visible += 1;
         }
         assert_eq!(
             d.pixel(&frame, d.blob(park).contour.center),
             [0, 0, 0, 255],
-            "migrating ink in unrelated cluster"
+            "card ink must stay out of unrelated clusters"
         );
+        if d.stage.is_settled() {
+            break;
+        }
     }
-    assert!(samples >= 2);
+    assert!(visible >= 2, "detached card content must become visible");
     assert!(d.stage.is_settled());
     Ok(())
 }
 
 #[test]
-fn reduced_migration_is_visible_at_the_two_fixed_endpoints_in_both_directions() -> Result<()> {
+fn reduced_detached_expansion_fades_the_card_at_a_fixed_point_both_directions() -> Result<()> {
     let mut d = Desktop::new(1., true)?;
     let tile = |side| {
         View::canvas(
@@ -600,56 +624,58 @@ fn reduced_migration_is_visible_at_the_two_fixed_endpoints_in_both_directions() 
         },
     );
     d.settle();
-    let ink = |d: &Desktop| {
+    let ink = |d: &Desktop, blob: BlobId| {
         let mut sample = None;
         d.stage.draw_commands(|cmd| {
-            if matches!(cmd.paint, Paint::Canvas(_)) {
-                assert!(
-                    sample
-                        .replace((*cmd.blob, cmd.rect.midpoint(), cmd.opacity))
-                        .is_none()
-                );
+            if matches!(cmd.paint, Paint::Canvas(_)) && *cmd.blob == blob {
+                assert!(sample.replace((cmd.rect.midpoint(), cmd.opacity)).is_none());
             }
         });
         sample
     };
+    let dock = BlobId::Anchor(Anchor::Dock);
+    let card = BlobId::Expanded(Anchor::Dock);
+    let (anchor_point, _) = ink(&d, dock).unwrap();
+    let mut destination = None;
     for opening in [true, false] {
-        let (source, start, _) = ink(&d).unwrap();
         if opening {
             d.open();
         } else {
             d.input(Input::OutsideDown);
         }
-        let mut end = None;
-        let mut sampled = [false; 2];
+        let mut sampled = false;
         for _ in 0..48 {
             d.advance(Duration::from_millis(8));
-            let Some((blob, point, alpha)) = ink(&d) else {
+            let Some((anchor, anchor_alpha)) = ink(&d, dock) else {
+                panic!("reduced motion keeps the compact anchor: opening={opening}");
+            };
+            assert_eq!(anchor, anchor_point);
+            assert_eq!(anchor_alpha, 1.);
+            let Some((point, alpha)) = ink(&d, card) else {
                 continue;
             };
-            let arriving = blob != source;
-            assert_eq!(
-                point,
-                if arriving {
-                    *end.get_or_insert(point)
-                } else {
-                    start
-                }
-            );
-            let seen = &mut sampled[usize::from(arriving)];
-            if !*seen && (0.2..0.8).contains(&alpha) {
+            assert_eq!(*destination.get_or_insert(point), point);
+            if !sampled && (0.2..0.8).contains(&alpha) {
                 let image = d.capture(None)?;
                 let [blue, green, red, _] = d.pixel(&image, point);
+                // 降低动态下卡片与内部内容各自保留淡入淡出，像素不得超过卡片透明度上限。
                 assert!(
-                    blue < 4 && green < 4 && (f32::from(red) - 255. * alpha).abs() < 8.,
+                    blue <= 6 && green <= 6 && red > 10 && f32::from(red) <= 255. * alpha + 8.,
                     "opening={opening} at {point:?}: red={red} alpha={alpha}"
                 );
-                *seen = true;
+                sampled = true;
             }
         }
-        assert_eq!(sampled, [true, true]);
+        assert!(sampled, "card must fade through a visible alpha: {opening}");
         d.settle();
-        assert_eq!(Some(ink(&d).unwrap().1), end);
+        if opening {
+            assert_eq!(ink(&d, card).unwrap().1, 1.);
+            let image = d.capture(None)?;
+            assert_eq!(d.pixel(&image, destination.unwrap()), [0, 0, 255, 255]);
+        } else {
+            assert!(ink(&d, card).is_none());
+            assert_eq!(ink(&d, dock).unwrap(), (anchor_point, 1.));
+        }
     }
     Ok(())
 }
@@ -778,20 +804,7 @@ fn reduced_capsule_reflow_keeps_the_surviving_segment_ink_inside_its_mask() -> R
 }
 
 #[test]
-fn interrupting_a_font_migration_keeps_visible_ink_on_the_upper_silhouette() -> Result<()> {
-    fn red_bounds(pixels: &Pixels) -> Option<Rect> {
-        let mut bounds = None::<Rect>;
-        for y in pixels.top..pixels.top + pixels.height as i32 {
-            for x in pixels.left..pixels.left + pixels.width as i32 {
-                let [blue, green, red, _] = pixel(pixels, x, y);
-                if red > 32 && red > green.saturating_add(16) && blue < 12 {
-                    let px = Rect::new(x as f32, y as f32, 1., 1.);
-                    bounds = Some(bounds.map_or(px, |r| r.union(px)));
-                }
-            }
-        }
-        bounds
-    }
+fn reduced_motion_switch_mid_entry_keeps_detached_ink_inside_its_card() -> Result<()> {
     let mut d = Desktop::new(2., false)?;
     let text = |style| View::text_with("77", style, Some(Color::rgb(0xff0000)), None).key("clock");
     d.activity("sibling", 3, blank_anchor());
@@ -811,6 +824,7 @@ fn interrupting_a_font_migration_keeps_visible_ink_on_the_upper_silhouette() -> 
     let dock = BlobId::Anchor(Anchor::Dock);
     let expanded = BlobId::Expanded(Anchor::Dock);
     let owner = island_core::arbiter::Owner::Activity(moving);
+    let anchor_rect = d.blob(dock).contour.rect();
     let slot = d
         .stage
         .segments(&dock)
@@ -821,68 +835,79 @@ fn interrupting_a_font_migration_keeps_visible_ink_on_the_upper_silhouette() -> 
     d.input(Input::Down(slot, Gesture::Left));
     d.input(Input::Up(slot));
     d.advance(Duration::from_millis(7));
-    let ink = |d: &Desktop| {
+    let anchor_ink = |d: &Desktop| {
         let mut ink = None;
         d.stage.draw_commands(|c| {
-            if c.owner == &owner && matches!(c.paint, Paint::Text(_)) {
+            if c.owner == &owner && *c.blob == dock && matches!(c.paint, Paint::Text(_)) {
+                assert!(ink.replace((c.rect, c.scale, c.opacity)).is_none());
+            }
+        });
+        ink.unwrap()
+    };
+    let anchor_before = anchor_ink(&d);
+    assert_eq!((anchor_before.1, anchor_before.2), (1., 1.));
+    d.input(Input::ReducedMotion(true));
+    let anchor_now = anchor_ink(&d);
+    assert_eq!(
+        (anchor_now.0.x, anchor_now.0.y, anchor_now.1, anchor_now.2),
+        (
+            anchor_before.0.x,
+            anchor_before.0.y,
+            anchor_before.1,
+            anchor_before.2
+        )
+    );
+    let card = d.blob(expanded).contour;
+    let mut seen_card_text = false;
+    for _ in 0..150 {
+        d.advance(Duration::from_millis(4));
+        let mut found = false;
+        d.stage.draw_commands(|c| {
+            if c.owner == &owner && *c.blob == expanded && matches!(c.paint, Paint::Text(_)) {
+                found = true;
+                assert_eq!((c.scale, c.blur), (1., 0.));
+                assert!(card.sdf(c.rect.midpoint()) < 0.);
                 assert!(
-                    ink.replace((*c.blob, c.rect.midpoint(), c.scale, c.opacity))
-                        .is_none()
+                    c.rect.x >= card.rect().x - 0.5
+                        && c.rect.right() <= card.rect().right() + 0.5
+                        && c.rect.y >= card.rect().y - 0.5
+                        && c.rect.bottom() <= card.rect().bottom() + 0.5
                 );
             }
         });
-        ink
-    };
-    let (_, at, scale, _) = ink(&d).unwrap();
-    assert!(
-        scale < 0.8
-            && [dock, expanded]
-                .iter()
-                .all(|&id| d.blob(id).contour.sdf(at) < 0.)
-    );
-    let before = d.capture(None)?;
-    let original = red_bounds(&before).unwrap();
-    d.input(Input::ReducedMotion(true));
-    assert_eq!(ink(&d), Some((expanded, at, 1., 1.)));
-    let immediate = d.capture(None)?;
-    let frozen = red_bounds(&immediate).expect("the upper silhouette must show the source");
-    for (old, new) in [
-        (original.x, frozen.x),
-        (original.y, frozen.y),
-        (original.width, frozen.width),
-        (original.height, frozen.height),
-    ] {
-        assert!(
-            (old - new).abs() <= 2.,
-            "interrupted type jumped: {original:?} to {frozen:?}"
-        );
-    }
-    d.advance(Duration::from_millis(24));
-    let faded = d.capture(None)?;
-    let source = red_bounds(&faded)
-        .expect("the source silhouette still clips the font at its frozen position");
-    assert!(source.midpoint().distance(frozen.midpoint()) <= 2.);
-    let mut sampled = false;
-    for _ in 0..120 {
-        d.advance(Duration::from_millis(4));
-        if let Some((_, destination, _, alpha)) = ink(&d)
-            && at.distance(destination) > 2.
-            && (0.2..0.8).contains(&alpha)
-        {
-            let arrived = d.capture(None)?;
-            let shown = red_bounds(&arrived)
-                .expect("the destination ink must be inside its mask as it fades in");
-            assert!(shown.midpoint().distance(source.midpoint()) > 10.);
-            sampled = true;
+        if found {
+            seen_card_text = true;
+            let image = d.capture(None)?;
+            for (i, &[_, g, r, alpha]) in image.bgra.as_chunks::<4>().0.iter().enumerate() {
+                if alpha > 0 && r > 80 && g < 60 {
+                    let width = image.width as usize;
+                    let p = Point::new(
+                        (image.left as f32 + (i % width) as f32 + 0.5) / d.scale,
+                        (image.top as f32 + (i / width) as f32 + 0.5) / d.scale,
+                    );
+                    assert!(
+                        anchor_rect.contains(p.x, p.y) || card.sdf(p) < 0.5,
+                        "detached red ink escaped its blobs at {p:?}"
+                    );
+                }
+            }
+        }
+        if d.stage.is_settled() {
             break;
         }
     }
-    assert!(sampled);
+    assert!(seen_card_text, "card renders its expanded KPI text");
+    d.settle();
+    assert_eq!(
+        (anchor_ink(&d).0.x, anchor_ink(&d).0.y),
+        (anchor_before.0.x, anchor_before.0.y)
+    );
+    assert!(card.rect().height > anchor_rect.height);
     Ok(())
 }
 
 #[test]
-fn connected_deep_overlap_has_no_internal_hairline_in_expansion_and_drag() -> Result<()> {
+fn connected_deep_overlap_has_no_internal_hairline_in_drag_and_detached_expansion() -> Result<()> {
     for expanded in [false, true] {
         let mut d = Desktop::new(2., false)?;
         d.activity("first", 2, blank_anchor());
@@ -907,68 +932,82 @@ fn connected_deep_overlap_has_no_internal_hairline_in_expansion_and_drag() -> Re
         }
         let p = d.capture(None)?;
         let frame = d.stage.frame();
-        assert_eq!(
-            frame.clusters.len(),
-            1,
-            "connected geometry remains in one cluster"
-        );
+        assert_eq!(frame.clusters.len(), 1);
         let c = &frame.clusters[0];
         assert_eq!(c.blobs().len(), 2);
-        assert!(
-            matches!(c.couplings(), [link] if link.k == 0.),
-            "deep-overlap fixture must hit a connected, zero-radius fold: {:?}",
-            c.couplings()
-        );
         let surface = &d.gpu.pool[d.gpu.order[0]];
-        assert_eq!(
-            surface.last.unwrap().groups,
-            1,
-            "deep overlap of an active link"
-        );
-        let [a, b] = [
-            frame.blobs[c.blobs()[0]].contour,
-            frame.blobs[c.blobs()[1]].contour,
-        ];
-        let mut inside = 0;
-        for y in p.top..p.top + p.height as i32 {
-            for x in p.left..p.left + p.width as i32 {
-                let sample = Point::new((x as f32 + 0.5) / d.scale, (y as f32 + 0.5) / d.scale);
-                let (da, db) = (a.sdf(sample), b.sdf(sample));
-                if da.min(db) < -2. && da.max(db).abs() < 0.22 {
-                    assert_eq!(
-                        pixel(&p, x, y),
-                        [0, 0, 0, 255],
-                        "internal outline at {sample:?} for expanded={expanded}"
-                    );
-                    inside += 1;
+        if expanded {
+            // 分离展开：不得生成吸附/融合耦合，锚点与浮卡独立成组，无内部接缝。
+            assert!(c.couplings().is_empty(), "{:?}", c.couplings());
+            assert_eq!(surface.last.unwrap().groups, 2);
+            let [a, b] = [
+                frame.blobs[c.blobs()[0]].contour,
+                frame.blobs[c.blobs()[1]].contour,
+            ];
+            let gap = Point::new(a.center.x, (a.rect().bottom() + b.rect().y) * 0.5);
+            assert!(a.sdf(gap) > 0. && b.sdf(gap) > 0.);
+            assert!(pixel(&p, (gap.x * d.scale) as i32, (gap.y * d.scale) as i32)[3] < 230);
+        } else {
+            assert!(
+                matches!(c.couplings(), [link] if link.k == 0.),
+                "deep-overlap fixture must hit a connected, zero-radius fold: {:?}",
+                c.couplings()
+            );
+            assert_eq!(
+                surface.last.unwrap().groups,
+                1,
+                "deep overlap of an active link"
+            );
+            let [a, b] = [
+                frame.blobs[c.blobs()[0]].contour,
+                frame.blobs[c.blobs()[1]].contour,
+            ];
+            let mut inside = 0;
+            for y in p.top..p.top + p.height as i32 {
+                for x in p.left..p.left + p.width as i32 {
+                    let sample = Point::new((x as f32 + 0.5) / d.scale, (y as f32 + 0.5) / d.scale);
+                    let (da, db) = (a.sdf(sample), b.sdf(sample));
+                    if da.min(db) < -2. && da.max(db).abs() < 0.22 {
+                        assert_eq!(
+                            pixel(&p, x, y),
+                            [0, 0, 0, 255],
+                            "internal outline at {sample:?}"
+                        );
+                        inside += 1;
+                    }
                 }
             }
+            assert!(inside > 3, "fixture must sample the occluded stroke");
         }
-        assert!(inside > 3, "fixture must sample the occluded stroke");
 
         d.input(Input::ReducedMotion(true));
         let separate = d.capture(None)?;
         let frame = d.stage.frame();
         assert!(frame.clusters.iter().all(|c| c.couplings().is_empty()));
         let [lower, upper] = frame.blobs.as_slice() else {
-            panic!("both overlapping silhouettes survive the switch");
+            panic!("both silhouettes survive the switch");
         };
-        let mut visible_rim = 0;
-        for y in separate.top..separate.top + separate.height as i32 {
-            for x in separate.left..separate.left + separate.width as i32 {
-                let at = Point::new((x as f32 + 0.5) / d.scale, (y as f32 + 0.5) / d.scale);
-                if lower.contour.sdf(at) < -2.
-                    && (-1.0..=0.).contains(&(upper.contour.sdf(at) * d.scale))
-                    && pixel(&separate, x, y)[0] > 4
-                {
-                    visible_rim += 1;
+        if !expanded {
+            let mut visible_rim = 0;
+            for y in separate.top..separate.top + separate.height as i32 {
+                for x in separate.left..separate.left + separate.width as i32 {
+                    let at = Point::new((x as f32 + 0.5) / d.scale, (y as f32 + 0.5) / d.scale);
+                    if lower.contour.sdf(at) < -2.
+                        && (-1.0..=0.).contains(&(upper.contour.sdf(at) * d.scale))
+                        && pixel(&separate, x, y)[0] > 4
+                    {
+                        visible_rim += 1;
+                    }
                 }
             }
+            assert!(visible_rim > 3, "lost the upper Blob's inset stroke");
+        } else {
+            let gap = Point::new(
+                lower.contour.center.x,
+                (lower.contour.rect().bottom() + upper.contour.rect().y) * 0.5,
+            );
+            assert!(lower.contour.sdf(gap) > 0. && upper.contour.sdf(gap) > 0.);
         }
-        assert!(
-            visible_rim > 3,
-            "lost the upper Blob's inset stroke, expanded={expanded}"
-        );
     }
     Ok(())
 }
@@ -1004,96 +1043,46 @@ fn coincident_top_edges_in_a_short_work_area_show_only_the_upper_accent_stroke()
     assert!(d.stage.is_settled());
     let anchor = d.blob(BlobId::Anchor(Anchor::Dock)).contour;
     let upper = d.blob(BlobId::Expanded(Anchor::Dock)).contour;
+    let image = d.capture(None)?;
+    let px = d.pixel(&image, Point::new(anchor.center.x, anchor.rect().y));
     assert_eq!(anchor.rect().y, upper.rect().y);
     assert!(d.stage.frame().clusters[0].couplings().is_empty());
-    let image = d.capture(None)?;
-    let [blue, green, red, alpha] = d.pixel(&image, Point::new(anchor.center.x, anchor.rect().y));
-    assert!(blue < 4 && green < 4 && red > 130 && alpha == 255);
+    let [blue, green, red, alpha] = px;
+    // 短工作区下卡片仍以深色面板底与红色强调描边覆盖顶部，不泄漏锚点黑底。
+    assert!(blue == panel_bgra()[0] && green == panel_bgra()[1] && red > 130 && alpha == 255);
     Ok(())
 }
 
 #[test]
-fn bridge_blends_prominent_stroke_and_opacity_with_the_same_smooth_min_weight() -> Result<()> {
+fn detached_card_and_anchor_strokes_and_opacity_are_independent() -> Result<()> {
     let mut d = Desktop::new(2., false)?;
     d.activity("first", 1, blank_anchor());
     d.settle();
+    let anchor = d.blob(BlobId::Anchor(Anchor::Dock)).contour;
+    let anchor_top = Point::new(anchor.center.x, anchor.rect().y + 0.5);
+    let before = d.capture(None)?;
+    let rim_before = d.pixel(&before, anchor_top);
+    assert!(rim_before[3] > 0);
     d.open();
+    d.advance(Duration::from_millis(1));
+    let early = d.capture(None)?;
+    let card = d.blob(BlobId::Expanded(Anchor::Dock)).contour;
+    // 卡片淡入时锚点描边与不透明度不受影响。
+    assert_eq!(d.pixel(&early, anchor_top), rim_before);
+    assert!(d.pixel(&early, card.center)[3] < 200);
     d.settle();
-    d.capture(None)?;
-    let base = d.stage.frame();
-    let mut frame = Frame {
-        blobs: base.blobs.clone(),
-        clusters: base.clusters.clone(),
-    };
-    let c = &frame.clusters[0];
-    let [edge] = c.couplings() else {
-        panic!("one attached bridge expected")
-    };
-    let ids = [c.blobs()[edge.a as usize], c.blobs()[edge.b as usize]];
-    let x = 476.;
-    let y = 75.;
-    for (i, &j) in ids.iter().enumerate() {
-        let b = &mut frame.blobs[j];
-        b.contour = Contour::new(
-            Rect::new(x + if i == 0 { -37. } else { 3. }, y - 17., 34., 34.),
-            17.,
-            2.,
-        );
-        b.stroke = if i == 0 {
-            Color::TEXT_PRIMARY
-        } else {
-            Color::rgb(0xff0000)
-        };
-        b.stroke_alpha = (0.60, 0.60);
-        b.shadows.key.opacity = 0.;
-        b.shadows.contact.opacity = 0.;
-    }
-    let index = d.gpu.order[0];
-    let origin = d.gpu.pool[index].offset.unwrap();
-    for opacity in [[1., 1.], [0.2, 0.8]] {
-        for (&j, a) in ids.iter().zip(opacity) {
-            frame.blobs[j].opacity = a;
-        }
-        let constants = Constants::from_cluster(&frame, c, d.scale, origin, &d.stage);
-        d.gpu.paint(&d.stage, 0, index, &constants, origin, None)?;
-        let image = d.gpu.capture(d.extent)?;
-        assert!(
-            image
-                .bgra
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .all(|p| p[..3].iter().all(|&v| v <= p[3])),
-            "premultiplied BGRA"
-        );
-        for sx in [-0.75, 0.25, 0.75] {
-            let px = ((x + sx) * d.scale).floor() as i32;
-            let py = (y * d.scale).floor() as i32;
-            let sample = Point::new((px as f32 + 0.5) / d.scale, (py as f32 + 0.5) / d.scale);
-            let [da, db] = ids.map(|j| frame.blobs[j].contour.sdf(sample));
-            assert!(da > 0. && db > 0. && smooth_min(da, db, edge.k) < -1.);
-            let h = (0.5 + 0.5 * (db - da) / edge.k).clamp(0., 1.);
-            let blend = (opacity[0] * h + opacity[1] * (1. - h)) * 255.;
-            assert!(
-                (f32::from(pixel(&image, px, py)[3]) - blend).abs() < 4.,
-                "opacity at h={h}"
-            );
-            if opacity[0] == 1. {
-                let mut mixed = false;
-                for py in (y * d.scale) as i32 - 45..(y * d.scale) as i32 {
-                    let p = pixel(&image, px, py);
-                    if p[2] > 30 {
-                        assert!(
-                            (0.25..0.75).contains(&(f32::from(p[0]) / f32::from(p[2]))),
-                            "abrupt nearest-Blob stroke {p:?}"
-                        );
-                        mixed = true;
-                    }
-                }
-                assert!(mixed, "bridge rim must cross the probe column");
-            }
-        }
-    }
+    let settled = d.capture(None)?;
+    let frame = d.stage.frame();
+    let cluster = &frame.clusters[0];
+    assert!(cluster.couplings().is_empty());
+    assert_eq!(d.gpu.pool[d.gpu.order[0]].last.unwrap().groups, 2);
+    assert_eq!(d.pixel(&settled, anchor_top), rim_before);
+    assert_eq!(d.pixel(&settled, card.center), panel_bgra());
+    let a = d.blob(BlobId::Anchor(Anchor::Dock)).contour;
+    let b = d.blob(BlobId::Expanded(Anchor::Dock)).contour;
+    let gap = Point::new(a.center.x, (a.rect().bottom() + b.rect().y) * 0.5);
+    assert!(a.sdf(gap) > 0. && b.sdf(gap) > 0.);
+    assert!(d.pixel(&settled, gap)[3] < 230);
     Ok(())
 }
 
@@ -1462,5 +1451,539 @@ fn dead_image_and_path_sources_are_collected_without_uploading_another_asset() -
     }
     assert_eq!(d.gpu.pipeline.painter.cache_counts(), (0, 0));
     assert!(!d.gpu.pipeline.painter.has_image_binding());
+    Ok(())
+}
+
+#[test]
+fn visual_materials_tint_translucent_surfaces_and_restore_solid() -> Result<()> {
+    let mut d = Desktop::new(2., true)?;
+    d.activity("resident", 1, blank_anchor());
+    d.settle();
+    let dock = BlobId::Anchor(Anchor::Dock);
+    let center = d.blob(dock).contour.center;
+    let top = Point::new(center.x, center.y - 8.);
+    let bottom = Point::new(center.x, center.y + 8.);
+    let solid = d.capture(None)?;
+    assert_eq!(d.pixel(&solid, center), [0, 0, 0, 255]);
+    assert_eq!(d.stage.material(), VisualMaterial::Solid);
+
+    d.input(Input::VisualMaterial(VisualMaterial::Acrylic));
+    assert_eq!(d.stage.material(), VisualMaterial::Acrylic);
+    let acrylic = d.capture(None)?;
+    let center_px = d.pixel(&acrylic, center);
+    let top_px = d.pixel(&acrylic, top);
+    let bottom_px = d.pixel(&acrylic, bottom);
+    assert!(
+        (215..255).contains(&center_px[3]),
+        "acrylic should stay translucent and readable: {center_px:?}"
+    );
+    assert!(
+        top_px[3] < bottom_px[3],
+        "acrylic vertical gradient: {top_px:?} vs {bottom_px:?}"
+    );
+    assert!(
+        center_px[..3].iter().all(|&channel| channel < 70),
+        "acrylic tint should be dark slate: {center_px:?}"
+    );
+
+    d.input(Input::VisualMaterial(VisualMaterial::Glass));
+    let glass = d.capture(None)?;
+    let glass_px = d.pixel(&glass, center);
+    assert_ne!(glass_px, center_px);
+    assert!(
+        glass_px[3] < center_px[3],
+        "glass should be more translucent than acrylic: {glass_px:?} vs {center_px:?}"
+    );
+    assert!(
+        glass_px[2] > center_px[2],
+        "glass should carry a cooler blue highlight: {glass_px:?} vs {center_px:?}"
+    );
+
+    d.input(Input::VisualMaterial(VisualMaterial::Solid));
+    let restored = d.capture(None)?;
+    assert_eq!(restored.bgra, solid.bgra);
+    if let Ok(directory) = std::env::var("ISLAND_MATERIAL_SHOTS") {
+        let over_desktop = |image: &Pixels| {
+            let mut output = Pixels {
+                left: image.left,
+                top: image.top,
+                width: image.width,
+                height: image.height,
+                bgra: Vec::with_capacity(image.bgra.len()),
+            };
+            let span = f32::from((image.width + image.height) as u16).max(1.);
+            for y in 0..image.height {
+                for x in 0..image.width {
+                    let t = (x + y) as f32 / span;
+                    let background = [
+                        f32::from(0xd5u8) + (0x6a - 0xd5) as f32 * t,
+                        f32::from(0x7bu8) + (0xa0 - 0x7b) as f32 * t,
+                        f32::from(0x3au8) + (0xe0 - 0x3a) as f32 * t,
+                    ];
+                    let i = ((y * image.width + x) * 4) as usize;
+                    let alpha = f32::from(image.bgra[i + 3]) / 255.;
+                    for c in 0..3 {
+                        output.bgra.push(
+                            (f32::from(image.bgra[i + c]) + background[c] * (1. - alpha)).round()
+                                as u8,
+                        );
+                    }
+                    output.bgra.push(255);
+                }
+            }
+            output
+        };
+        crate::export_frames(
+            directory.into(),
+            vec![
+                ("solid", over_desktop(&solid)),
+                ("acrylic", over_desktop(&acrylic)),
+                ("glass", over_desktop(&glass)),
+            ],
+        )
+        .map_err(|error| {
+            windows::core::Error::new(windows::Win32::Foundation::E_FAIL, error.to_string())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn detached_panel_follows_acrylic_and_glass_materials() -> Result<()> {
+    let views = || ActivityViews {
+        compact_leading: Some(View::canvas(4., 4., vec![])),
+        expanded: ExpandedViews {
+            size: ExpandedSize::Xl,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let (width, height) = (480u32, 260u32);
+    let mut split = vec![0u8; (width * height * 4) as usize];
+    for y in 0..height {
+        for x in 0..width {
+            let i = ((y * width + x) * 4) as usize;
+            if x < width / 2 {
+                split[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
+            } else {
+                split[i..i + 4].copy_from_slice(&[0, 0, 0, 255]);
+            }
+        }
+    }
+    let mut fallbacks = Vec::new();
+    for material in [
+        VisualMaterial::Solid,
+        VisualMaterial::Acrylic,
+        VisualMaterial::Glass,
+    ] {
+        let mut d = Desktop::new(1., false)?;
+        d.input(Input::VisualMaterial(material));
+        d.activity("panel", 1, views());
+        d.settle();
+        d.open();
+        d.settle();
+        let card = d.blob(BlobId::Expanded(Anchor::Dock)).contour.rect();
+        let fallback = d.capture(None)?;
+        let point = Point::new(card.x + 80., card.midpoint().y);
+        let fallback_px = d.pixel(&fallback, point);
+        let (active, capture) = d.gpu.backdrop_probe();
+        if material == VisualMaterial::Solid {
+            assert_eq!(fallback_px, panel_bgra());
+            assert!(!active && capture.is_none());
+        } else {
+            assert!(
+                fallback_px[3] < 255,
+                "{material:?} fallback should stay translucent: {fallback_px:?}"
+            );
+            assert!(active, "{material:?} should sample desktop for panel");
+            let capture = capture.expect("展开卡材质需要捕获区");
+            let cw = capture.right - capture.left;
+            let ch = capture.bottom - capture.top;
+            assert!(
+                cw >= (card.width + 144.) as i32 - 2,
+                "{material:?} capture={capture:?} card={card:?}"
+            );
+            assert!(
+                ch >= (card.height + 144.) as i32 - 2,
+                "{material:?} capture={capture:?} card={card:?}"
+            );
+            let rect = RECT {
+                left: card.x.floor() as i32,
+                top: card.y.floor() as i32,
+                right: card.right().ceil() as i32,
+                bottom: card.bottom().ceil() as i32,
+            };
+            d.gpu.set_test_backdrop(rect, width, height, &split);
+            let covered = d.capture(None)?;
+            let left = d.pixel(&covered, point);
+            let right = d.pixel(&covered, Point::new(card.right() - 80., card.midpoint().y));
+            assert_eq!(left[3], 255);
+            assert_eq!(right[3], 255);
+            let lum = |px: [u8; 4]| u32::from(px[0]) + u32::from(px[1]) + u32::from(px[2]);
+            assert!(
+                lum(left) > lum(right) + 20,
+                "{material:?} panel should follow split desktop: left={left:?} right={right:?}"
+            );
+        }
+        fallbacks.push((material, fallback_px));
+    }
+    assert_ne!(
+        fallbacks[1].1, fallbacks[2].1,
+        "玻璃与亚克力下展开卡应使用各自材质"
+    );
+    Ok(())
+}
+
+#[test]
+fn detached_panel_plugin_background_and_solid_wash_follow_materials() -> Result<()> {
+    let views = |background: Option<View>| ActivityViews {
+        compact_leading: Some(View::canvas(4., 4., vec![])),
+        expanded: ExpandedViews {
+            size: ExpandedSize::Xl,
+            background,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let panel_bg = Color::rgb(0x101A28);
+    let wash = |color: Color| {
+        let base = panel_bgra();
+        let ink = bgra(color);
+        std::array::from_fn::<u8, 4, _>(|i| {
+            (f32::from(base[i]) * 0.7 + f32::from(ink[i]) * 0.3).round() as u8
+        })
+    };
+    let opaque = View::canvas(
+        480.,
+        260.,
+        [CanvasOp::Rect {
+            rect: Rect::new(0., 0., 480., 260.),
+            corner: 0.,
+            color: panel_bg.into(),
+        }],
+    );
+    let (width, height) = (480u32, 260u32);
+    let mut split = vec![0u8; (width * height * 4) as usize];
+    for y in 0..height {
+        for x in 0..width {
+            let i = ((y * width + x) * 4) as usize;
+            if x < width / 2 {
+                split[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
+            } else {
+                split[i..i + 4].copy_from_slice(&[0, 0, 0, 255]);
+            }
+        }
+    }
+    for material in [
+        VisualMaterial::Solid,
+        VisualMaterial::Acrylic,
+        VisualMaterial::Glass,
+    ] {
+        let mut d = Desktop::new(1., false)?;
+        d.input(Input::VisualMaterial(material));
+        d.activity("panel", 1, views(Some(opaque.clone())));
+        d.settle();
+        d.open();
+        d.settle();
+        let card = d.blob(BlobId::Expanded(Anchor::Dock)).contour.rect();
+        let rect = RECT {
+            left: card.midpoint().x.floor() as i32 - 240,
+            top: card.midpoint().y.floor() as i32 - 130,
+            right: card.midpoint().x.floor() as i32 + 240,
+            bottom: card.midpoint().y.floor() as i32 + 130,
+        };
+        d.gpu.set_test_backdrop(rect, width, height, &split);
+        let covered = d.capture(None)?;
+        let point = Point::new(card.x + 80., card.midpoint().y);
+        let right = d.pixel(&covered, Point::new(card.right() - 80., card.midpoint().y));
+        let left = d.pixel(&covered, point);
+        let (active, _) = d.gpu.backdrop_probe();
+        if material == VisualMaterial::Solid {
+            let expected = wash(panel_bg);
+            assert_eq!(left[3], 255);
+            for (got, want) in left[..3].iter().zip(expected) {
+                assert!(got.abs_diff(want) <= 2, "{left:?} vs {expected:?}");
+            }
+            assert_eq!(left, right, "实色面板忽略桌面分屏");
+            assert!(!active);
+        } else {
+            // 玻璃/亚克力下插件主题背景完整显示，不被实色面板 30% 罩染压暗。
+            let expected = bgra(panel_bg);
+            assert_eq!(left[3], 255);
+            for (got, want) in left[..3].iter().zip(expected) {
+                assert!(
+                    got.abs_diff(want) <= 2,
+                    "{material:?} {left:?} vs {expected:?}"
+                );
+            }
+            assert_eq!(left, right, "{material:?} opaque background covers desktop");
+            assert!(active, "{material:?} still uses material surface");
+        }
+    }
+    // 纯黑外观下纯白插件背景最多罩染 30%，保持深色可读。
+    let mut d = Desktop::new(1., false)?;
+    let white = View::canvas(
+        480.,
+        260.,
+        [CanvasOp::Rect {
+            rect: Rect::new(0., 0., 480., 260.),
+            corner: 0.,
+            color: Color::rgb(0xffffff).into(),
+        }],
+    );
+    d.activity("panel", 1, views(Some(white)));
+    d.settle();
+    d.open();
+    d.settle();
+    let card = d.blob(BlobId::Expanded(Anchor::Dock)).contour.rect();
+    let image = d.capture(None)?;
+    let px = d.pixel(&image, Point::new(card.x + 80., card.midpoint().y));
+    let expected = wash(Color::rgb(0xffffff));
+    assert_eq!(px[3], 255);
+    for (got, want) in px[..3].iter().zip(expected) {
+        assert!(got.abs_diff(want) <= 2, "white wash capped at 30%: {px:?}");
+    }
+    assert!(px[0] < 110, "wash must stay within 30%: {px:?}");
+    Ok(())
+}
+
+#[test]
+fn backdrop_sampling_tracks_material_surfaces_including_detached_panels() -> Result<()> {
+    use island_core::{
+        activity::{
+            Extent, HostCommand, TransientAnchor, TransientRoot, TransientSnapshot, TransientStart,
+        },
+        stage::Stage,
+        view::Size,
+    };
+    // 直达 Transient 只有展开卡；亚克力/液态玻璃下仍须采样桌面并覆盖卡片外扩 72px。
+    for material in [VisualMaterial::Acrylic, VisualMaterial::Glass] {
+        let mut d = Desktop::new(1., false)?;
+        d.input(Input::VisualMaterial(material));
+        let mut main = Stage::new(VIEWPORT, false, d.gpu.layouts.clone());
+        main.handle(Input::VisualMaterial(material), d.now);
+        let mut t =
+            TransientSnapshot::new(ActivityId::new("test", "float"), ActivityViews::default());
+        t.initial = TransientStart::Expanded(1);
+        t.anchor = TransientAnchor::work_area(0.5, 0.5);
+        t.root = Some(Box::new(TransientRoot {
+            view: View::button(View::text("面板", TextStyle::Title)).key("go"),
+            width: Extent::Dip(300.),
+            height: Extent::Dip(160.),
+            min: Size::default(),
+            max: Size::new(400., 300.),
+        }));
+        main.handle(Input::Command(HostCommand::Transient(Box::new(t))), d.now);
+        assert!(main.sync_transient(&mut d.stage, Rect::default(), d.now));
+        d.settle();
+        assert!(
+            d.stage
+                .frame()
+                .blobs
+                .iter()
+                .all(|b| matches!(b.id, BlobId::Expanded(_)) && b.opacity > 0.)
+        );
+        let card = d.stage.frame().blobs[0].contour.rect();
+        d.capture(None)?;
+        let (active, capture) = d.gpu.backdrop_probe();
+        assert!(active, "{material:?} panel needs backdrop sampling");
+        let capture = capture.expect("展开卡材质需要捕获区");
+        let width = capture.right - capture.left;
+        let height = capture.bottom - capture.top;
+        assert!(
+            (width as f32 - (card.width + 144.)).abs() <= 3.,
+            "{material:?} capture={capture:?} card={card:?}"
+        );
+        assert!(
+            (height as f32 - (card.height + 144.)).abs() <= 3.,
+            "{material:?} capture={capture:?} card={card:?}"
+        );
+    }
+
+    // 紧凑锚点 + 展开卡：捕获区并集同时包含锚点与卡片。
+    let mut d = Desktop::new(1., false)?;
+    d.input(Input::VisualMaterial(VisualMaterial::Acrylic));
+    d.activity(
+        "panel",
+        1,
+        ActivityViews {
+            compact_leading: Some(View::canvas(4., 4., vec![])),
+            expanded: ExpandedViews {
+                size: ExpandedSize::Xl,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    d.settle();
+    d.open();
+    d.settle();
+    d.capture(None)?;
+    let (active, capture) = d.gpu.backdrop_probe();
+    assert!(active);
+    let capture = capture.expect("材质表面需要捕获区");
+    let anchor = d.blob(BlobId::Anchor(Anchor::Dock)).contour.rect();
+    let card = d.blob(BlobId::Expanded(Anchor::Dock)).contour.rect();
+    let width = capture.right - capture.left;
+    let height = capture.bottom - capture.top;
+    assert!(width >= (card.width.max(anchor.width) + 144.) as i32 - 2);
+    assert!(height >= (card.height + 144.) as i32 - 2);
+
+    // 切回纯黑材质释放采样；再切回亚克力复用同一路径。
+    d.input(Input::VisualMaterial(VisualMaterial::Solid));
+    d.capture(None)?;
+    let (active, capture) = d.gpu.backdrop_probe();
+    assert!(!active && capture.is_none());
+    d.input(Input::VisualMaterial(VisualMaterial::Acrylic));
+    d.capture(None)?;
+    let (active, capture) = d.gpu.backdrop_probe();
+    assert!(active && capture.is_some());
+    Ok(())
+}
+
+#[test]
+fn captured_desktop_drives_acrylic_and_glass_blur() -> Result<()> {
+    let mut d = Desktop::new(1., true)?;
+    d.activity("resident", 1, blank_anchor());
+    d.settle();
+    let dock = BlobId::Anchor(Anchor::Dock);
+    let center = d.blob(dock).contour.center;
+
+    d.input(Input::VisualMaterial(VisualMaterial::Acrylic));
+    let fallback = d.capture(None)?;
+    let fallback_px = d.pixel(&fallback, center);
+    assert!(fallback_px[3] < 255, "无桌面纹理时应保留半透明回退");
+
+    // 注入左白右黑的桌面帧：采样可用后材质应变为覆盖桌面的不透明模糊结果。
+    let (width, height) = (200u32, 100u32);
+    let mut split = vec![0u8; (width * height * 4) as usize];
+    for y in 0..height {
+        for x in 0..width {
+            if x < width / 2 {
+                let i = ((y * width + x) * 4) as usize;
+                split[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
+            }
+        }
+    }
+    let rect = RECT {
+        left: center.x.floor() as i32 - 100,
+        top: center.y.floor() as i32 - 50,
+        right: center.x.floor() as i32 + 100,
+        bottom: center.y.floor() as i32 + 50,
+    };
+    d.gpu.set_test_backdrop(rect, width, height, &split);
+    let acrylic = d.capture(None)?;
+    let acrylic_px = d.pixel(&acrylic, center);
+    let left_px = d.pixel(&acrylic, Point::new(center.x - 12., center.y));
+    let right_px = d.pixel(&acrylic, Point::new(center.x + 12., center.y));
+    assert_eq!(acrylic_px[3], 255);
+    assert!(
+        left_px[1] > right_px[1] + 8,
+        "桌面纹理应按屏幕坐标映射并模糊过渡: left={left_px:?} right={right_px:?}"
+    );
+    assert!(
+        acrylic_px[..3].iter().all(|&channel| channel > 20),
+        "亚克力应透出模糊后的桌面亮度: {acrylic_px:?}"
+    );
+
+    d.input(Input::VisualMaterial(VisualMaterial::Glass));
+    let glass = d.capture(None)?;
+    let glass_px = d.pixel(&glass, center);
+    assert_eq!(glass_px[3], 255);
+    assert!(
+        glass_px[1] > acrylic_px[1],
+        "液态玻璃的桌面透射应比亚克力更亮: {glass_px:?} vs {acrylic_px:?}"
+    );
+
+    d.input(Input::VisualMaterial(VisualMaterial::Solid));
+    let solid = d.capture(None)?;
+    assert_eq!(d.pixel(&solid, center), [0, 0, 0, 255]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "real desktop capture; run with ISLAND_LIVE_CAPTURE=1"]
+fn live_desktop_capture_feeds_material() -> Result<()> {
+    let mut d = Desktop::new(1., false)?;
+    d.activity("resident", 1, blank_anchor());
+    d.settle();
+    let dock = BlobId::Anchor(Anchor::Dock);
+    let center = d.blob(dock).contour.center;
+    d.input(Input::VisualMaterial(VisualMaterial::Acrylic));
+    let _ = d.capture(None)?;
+    let mut updated = false;
+    for _ in 0..80 {
+        if d.gpu.poll_backdrop(true) {
+            updated = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        updated,
+        "background desktop capture did not deliver a frame"
+    );
+    let acrylic = d.capture(None)?;
+    let pixel = d.pixel(&acrylic, center);
+    assert_eq!(
+        pixel[3], 255,
+        "captured backdrop should make the material opaque"
+    );
+    let affinity = |window| -> Result<u32> {
+        let mut value = 0;
+        // SAFETY: 窗口由当前测试线程持有。
+        unsafe {
+            windows::Win32::UI::WindowsAndMessaging::GetWindowDisplayAffinity(window, &mut value)?;
+        }
+        Ok(value)
+    };
+    assert_eq!(
+        affinity(d.window.0)?,
+        windows::Win32::UI::WindowsAndMessaging::WDA_NONE.0
+    );
+    d.gpu.set_capture_hidden(true);
+    assert_eq!(
+        affinity(d.window.0)?,
+        windows::Win32::UI::WindowsAndMessaging::WDA_EXCLUDEFROMCAPTURE.0
+    );
+    d.gpu.set_capture_hidden(false);
+    assert_eq!(
+        affinity(d.window.0)?,
+        windows::Win32::UI::WindowsAndMessaging::WDA_NONE.0
+    );
+    d.input(Input::VisualMaterial(VisualMaterial::Glass));
+    let glass = d.capture(None)?;
+    assert_eq!(
+        d.pixel(&glass, center)[3],
+        255,
+        "glass should also sample the captured desktop"
+    );
+    if let Ok(directory) = std::env::var("ISLAND_MATERIAL_SHOTS") {
+        crate::export_frames(
+            directory.into(),
+            vec![("live-acrylic", acrylic), ("live-glass", glass)],
+        )
+        .map_err(|error| {
+            windows::core::Error::new(windows::Win32::Foundation::E_FAIL, error.to_string())
+        })?;
+    }
+
+    // 切回纯黑会停止采样线程；再次切换必须能重新启动并恢复采样。
+    d.input(Input::VisualMaterial(VisualMaterial::Solid));
+    let _ = d.capture(None)?;
+    d.input(Input::VisualMaterial(VisualMaterial::Glass));
+    let _ = d.capture(None)?;
+    let mut restarted = false;
+    for _ in 0..80 {
+        if d.gpu.poll_backdrop(true) {
+            restarted = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        restarted,
+        "background desktop capture did not restart after solid mode"
+    );
     Ok(())
 }

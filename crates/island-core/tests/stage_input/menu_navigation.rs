@@ -657,9 +657,9 @@ fn returning_a_saved_group_during_a_tear_finishes_both_blobs_without_reparking_o
 }
 
 #[test]
-fn buttonless_absorbed_anchor_keeps_its_focus_and_hidden_discards_both_overlays() {
+fn buttonless_detached_anchor_keeps_its_focus_and_hidden_discards_both_overlays() {
     let mut h = Host::new(false);
-    let mut a = snapshot("migrating", 1);
+    let mut a = snapshot("detached", 1);
     a.views.compact_leading = Some(View::text("name", TextStyle::Label).key("name"));
     a.views.expanded.center = Some(View::text("name", TextStyle::Title).key("name"));
     h.upsert(a);

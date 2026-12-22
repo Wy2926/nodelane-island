@@ -1,3 +1,4 @@
+mod backdrop;
 mod content;
 mod navigation;
 mod preview;
@@ -8,22 +9,23 @@ mod text;
 
 use super::{Pixels, Stats};
 use crate::native::{Desktop, Projection};
+use backdrop::Backdrop;
 use content::{Layers, Painter};
 use island_core::{
-    Stage, TextMeasurer,
+    Stage, TextMeasurer, VisualMaterial,
     layout::Paint,
     scene::{Anchor, BlobId, Cluster, Frame, MAX_CLUSTER_BLOBS},
 };
 use navigation::{MenuCache, Overlay};
 pub use preview::PreviewRenderer;
-use std::slice;
 #[cfg(any(test, debug_assertions, feature = "dev-tools"))]
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use std::{slice, time::Instant};
 use surface::{Constants, Surface, offset};
 pub(crate) use text::TextLayouts;
 use windows::{
     Win32::{
-        Foundation::{D2DERR_RECREATE_TARGET, E_POINTER, HWND},
+        Foundation::{D2DERR_RECREATE_TARGET, E_POINTER, HWND, RECT},
         Graphics::{
             Direct2D::D2D1CreateDevice,
             Direct3D::{
@@ -34,9 +36,12 @@ use windows::{
             DirectComposition::*,
             Dxgi::*,
         },
+        UI::WindowsAndMessaging::GetWindowRect,
     },
     core::{Error, Interface, Result},
 };
+
+pub(crate) const BACKDROP_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
 
 // 将 D2D/WIC 的预乘 BGRA 转为直通透明度，保持通道顺序。
 pub fn unpremultiply(bgra: &mut [u8]) {
@@ -82,6 +87,13 @@ pub(crate) struct Measurements {
     pub offsets: Vec<Duration>,
 }
 
+pub(in crate::render) struct PaintTarget<'a> {
+    pub constants: &'a Constants,
+    pub offset: (f32, f32),
+    pub overlay: Option<(&'a Stats, usize)>,
+    pub backdrop: Option<&'a ID3D11ShaderResourceView>,
+}
+
 // 桌面与预览分别持有设备，只有桌面需要 DComp 和交换链。
 struct Pipeline {
     device: ID3D11Device,
@@ -89,15 +101,18 @@ struct Pipeline {
     vertex: ID3D11VertexShader,
     pixel: ID3D11PixelShader,
     constants: ID3D11Buffer,
+    backdrop_sampler: ID3D11SamplerState,
     painter: Painter,
 }
 
 pub(crate) struct Renderer {
+    hwnd: HWND,
     _target: IDCompositionTarget,
     root: IDCompositionVisual,
     composition: IDCompositionDevice,
     factory: IDXGIFactory2,
     pipeline: Pipeline,
+    backdrop: Backdrop,
     layouts: TextLayouts,
     scale: f32,
     #[cfg(any(test, debug_assertions, feature = "dev-tools"))]
@@ -112,6 +127,8 @@ pub(crate) struct Renderer {
     pub presents: u64,
     #[cfg(test)]
     draw_commits: u64,
+    #[cfg(test)]
+    last_backdrop: (bool, Option<RECT>),
     stats_chain: Option<usize>,
 }
 
@@ -168,6 +185,20 @@ impl Pipeline {
                     Some(out),
                 )
             })?;
+            let backdrop_sampler = created(|out| {
+                device.CreateSamplerState(
+                    &D3D11_SAMPLER_DESC {
+                        Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+                        AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+                        AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+                        AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+                        ComparisonFunc: D3D11_COMPARISON_NEVER,
+                        MaxLOD: f32::MAX,
+                        ..Default::default()
+                    },
+                    Some(out),
+                )
+            })?;
             let d2d = D2D1CreateDevice(&dxgi, None)?;
             let painter = Painter::new(&d2d, layouts, scale)?;
             Ok(Self {
@@ -176,6 +207,7 @@ impl Pipeline {
                 vertex,
                 pixel,
                 constants,
+                backdrop_sampler,
                 painter,
             })
         }
@@ -210,6 +242,7 @@ impl Renderer {
             vertex: self.pipeline.vertex.clone(),
             pixel: self.pipeline.pixel.clone(),
             constants: self.pipeline.constants.clone(),
+            backdrop_sampler: self.pipeline.backdrop_sampler.clone(),
             painter: Painter::new(&d2d, layouts.clone(), scale)?,
         };
         Self::attach(
@@ -238,12 +271,15 @@ impl Renderer {
             let root = composition.CreateVisual()?;
             target.SetRoot(&root)?;
             composition.Commit()?;
+            let backdrop_device = pipeline.device.clone();
             Ok(Self {
+                hwnd,
                 _target: target,
                 root,
                 composition,
                 factory,
                 pipeline,
+                backdrop: Backdrop::new(backdrop_device, hwnd),
                 layouts,
                 scale,
                 #[cfg(any(test, debug_assertions, feature = "dev-tools"))]
@@ -258,6 +294,8 @@ impl Renderer {
                 presents: 0,
                 #[cfg(test)]
                 draw_commits: 0,
+                #[cfg(test)]
+                last_backdrop: (false, None),
                 stats_chain: None,
             })
         }
@@ -303,6 +341,30 @@ impl Renderer {
     pub fn is_valid(&self) -> Result<bool> {
         // SAFETY: Query the owning composition device after WM_PAINT.
         unsafe { self.composition.CheckDeviceState().map(|v| v.as_bool()) }
+    }
+
+    /// 仅在非纯黑材质可见时采样桌面；返回桌面画面变化（需要重绘）。
+    pub fn poll_backdrop(&mut self, active: bool) -> bool {
+        self.backdrop.set_active(active);
+        if !active {
+            return false;
+        }
+        self.backdrop.poll(&self.pipeline.context, Instant::now())
+    }
+
+    /// 仅同步「截图中隐藏」开关；桌面采样线程抓取时会临时排除自身并立即恢复。
+    pub fn set_capture_hidden(&self, hide: bool) {
+        self.backdrop.set_capture_hidden(hide);
+    }
+
+    #[cfg(test)]
+    pub fn set_test_backdrop(&mut self, rect: RECT, width: u32, height: u32, bgra: &[u8]) {
+        self.backdrop.set_test_frame(rect, width, height, bgra);
+    }
+
+    #[cfg(test)]
+    pub fn backdrop_probe(&self) -> (bool, Option<RECT>) {
+        self.last_backdrop
     }
 
     fn assign(
@@ -427,6 +489,18 @@ impl Renderer {
         let local = Projection::local(self.scale);
         let project = |x| desktop.map_or(local, |d| d.project(x, false));
         let frame = stage.frame();
+        let material_active = stage.material() != VisualMaterial::Solid;
+        // 亚克力与液态玻璃同时作用于紧凑表面与展开卡；纯黑材质不采样桌面。
+        let backdrop_active = material_active && frame.blobs.iter().any(|b| b.opacity > 0.);
+        #[cfg(test)]
+        {
+            self.last_backdrop = (backdrop_active, None);
+        }
+        self.poll_backdrop(backdrop_active);
+        let mut window_rect = RECT::default();
+        // SAFETY: 只查询本线程持有的渲染窗口在屏幕上的物理像素边界。
+        let window_known =
+            backdrop_active && unsafe { GetWindowRect(self.hwnd, &mut window_rect) }.is_ok();
         self.layouts.check()?;
         if self.layouts.next_frame() {
             self.pipeline.painter.prune_caches();
@@ -549,7 +623,25 @@ impl Renderer {
                     m.resizes.push(elapsed);
                 }
                 let raster = if c.raster_stable { visual } else { origin };
-                let constants = Constants::from_cluster(frame, c, scale, raster, stage);
+                let mut constants = Constants::from_cluster(frame, c, scale, raster, stage);
+                let backdrop_view = if backdrop_active
+                    && window_known
+                    && let Some((ox, oy)) = s.offset
+                {
+                    let canvas_origin = (window_rect.left as f32 + ox, window_rect.top as f32 + oy);
+                    let center = (
+                        canvas_origin.0 + s.size.0 as f32 * 0.5,
+                        canvas_origin.1 + s.size.1 as f32 * 0.5,
+                    );
+                    if let Some(binding) = self.backdrop.binding(center, canvas_origin, scale) {
+                        constants.apply_backdrop(&binding);
+                        Some(binding.srv)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
                 let mut revisions = [0; MAX_CLUSTER_BLOBS];
                 for (slot, &j) in c.blobs().iter().enumerate() {
                     revisions[slot] = frame.blobs[j].content_revision;
@@ -574,7 +666,17 @@ impl Renderer {
                 } else {
                     changed |= s.restore_chain()?;
                 }
-                self.paint(stage, ci, i, &constants, origin, overlay)?;
+                self.paint(
+                    stage,
+                    ci,
+                    i,
+                    PaintTarget {
+                        constants: &constants,
+                        offset: origin,
+                        overlay,
+                        backdrop: backdrop_view.as_ref(),
+                    },
+                )?;
                 self.pool[i].revisions = revisions;
                 self.pool[i].last = Some(constants);
                 self.pool[i].has_overlay = overlay.is_some();
@@ -614,6 +716,43 @@ impl Renderer {
         }
         self.stats_chain = submitted;
         std::mem::swap(&mut self.next, &mut self.order);
+        if backdrop_active && window_known {
+            let mut union: Option<RECT> = None;
+            // 捕获区包围所有可见的材质表面，包括亚克力/液态玻璃下的展开卡。
+            for b in frame.blobs.iter().filter(|b| b.opacity > 0.) {
+                let p = project(b.contour.center.x);
+                let r = b.contour.rect();
+                let left = window_rect.left as f32 + p.x as f32 + r.x * p.scale;
+                let top = window_rect.top as f32 + p.y as f32 + r.y * p.scale;
+                let rect = RECT {
+                    left: left.floor() as i32,
+                    top: top.floor() as i32,
+                    right: (left + r.width * p.scale).ceil() as i32,
+                    bottom: (top + r.height * p.scale).ceil() as i32,
+                };
+                union = Some(match union {
+                    None => rect,
+                    Some(current) => RECT {
+                        left: current.left.min(rect.left),
+                        top: current.top.min(rect.top),
+                        right: current.right.max(rect.right),
+                        bottom: current.bottom.max(rect.bottom),
+                    },
+                });
+            }
+            if let Some(mut rect) = union {
+                // 覆盖模糊采样与边缘折射所需的外圈桌面像素。
+                rect.left -= 72;
+                rect.top -= 72;
+                rect.right += 72;
+                rect.bottom += 72;
+                #[cfg(test)]
+                {
+                    self.last_backdrop.1 = Some(rect);
+                }
+                self.backdrop.set_capture_rect(rect);
+            }
+        }
         // 运动中保留分裂/融合所需的热池。静止只留一条小链，三张 BGRA 后备缓冲合计至多 3 MiB。
         let settled = stage.is_settled() && !stage.capturing();
         let spare = if settled {
@@ -660,18 +799,16 @@ impl Renderer {
         stage: &Stage<M>,
         ci: usize,
         i: usize,
-        constants: &Constants,
-        offset: (f32, f32),
-        overlay: Option<(&Stats, usize)>,
+        target: PaintTarget<'_>,
     ) -> Result<()> {
         let s = &mut self.pool[i];
         let c = &stage.frame().clusters[ci];
         let scale = s.projection.scale;
-        let origin = (offset.0 / scale, offset.1 / scale);
+        let origin = (target.offset.0 / scale, target.offset.1 / scale);
         let buffers = s.prepare(
             &self.pipeline.device,
             &self.pipeline.painter.dc,
-            constants.layers,
+            target.constants.layers,
             scale,
             #[cfg(any(test, debug_assertions, feature = "dev-tools"))]
             self.capture,
@@ -679,12 +816,12 @@ impl Renderer {
         self.pipeline.painter.cluster(
             stage,
             c,
-            constants,
+            target.constants,
             origin,
             buffers.content_layers(),
-            overlay,
+            target.overlay,
         )?;
-        self.present_surface(i, constants)
+        self.present_surface(i, target.constants, target.backdrop)
     }
 }
 
@@ -767,6 +904,7 @@ impl Pipeline {
         output: &ID3D11RenderTargetView,
         layers: Option<&Layers>,
         constants: &Constants,
+        backdrop: Option<&ID3D11ShaderResourceView>,
     ) {
         // SAFETY: 内容层已 EndDraw；全屏三角形覆写整个预乘 BGRA 目标，随后解绑输入。
         unsafe {
@@ -794,8 +932,14 @@ impl Pipeline {
                 .OMSetRenderTargets(Some(&[Some(output.clone())]), None);
             self.context
                 .PSSetShaderResources(0, Some(&[layers.map(|layers| layers.view.clone())]));
+            self.context
+                .PSSetShaderResources(1, Some(&[backdrop.cloned()]));
+            self.context
+                .PSSetSamplers(0, Some(&[Some(self.backdrop_sampler.clone())]));
             self.context.Draw(3, 0);
             self.context.PSSetShaderResources(0, Some(&[None]));
+            self.context.PSSetShaderResources(1, Some(&[None]));
+            self.context.PSSetSamplers(0, Some(&[None]));
         }
     }
 
@@ -828,11 +972,21 @@ impl Pipeline {
 }
 
 impl Renderer {
-    fn present_surface(&mut self, i: usize, constants: &Constants) -> Result<()> {
+    fn present_surface(
+        &mut self,
+        i: usize,
+        constants: &Constants,
+        backdrop: Option<&ID3D11ShaderResourceView>,
+    ) -> Result<()> {
         let s = &mut self.pool[i];
         let buffers = s.buffers.as_ref().expect("prepared swap-chain buffers");
-        self.pipeline
-            .composite(s.size, &buffers.output, buffers.layers.as_ref(), constants);
+        self.pipeline.composite(
+            s.size,
+            &buffers.output,
+            buffers.layers.as_ref(),
+            constants,
+            backdrop,
+        );
         if s.snapshot {
             s.show_snapshot(&self.composition, &self.pipeline.context)?;
         }

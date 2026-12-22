@@ -189,6 +189,8 @@ pub struct SceneBlob {
     pub stroke: Color,
     /// Top/bottom opacity of the inset stroke.
     pub stroke_alpha: (f32, f32),
+    /// 独立浮卡不加入锚点簇的液桥耦合。
+    pub floating: bool,
     pub interactive: bool,
     /// Changes when local View content needs repainting, independent of Blob translation.
     pub content_revision: u64,
@@ -205,7 +207,6 @@ pub(crate) struct Bridge {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Presence {
     Live,
-    Absorbed,
     Retiring,
 }
 
@@ -237,6 +238,9 @@ pub(crate) struct Body {
     pub reveal_side: bool,
     pub taskbar_slot: Option<Rect>,
     pub nudge: Spring,
+    /// 分离展开卡的入场/退场位移（DIP），沿 `slide_dir` 指向锚点。
+    pub slide: Spring,
+    pub slide_dir: Point,
     pub micro: Preset,
     pub presence: Presence,
     pub wait_shape: Option<std::time::Duration>,
@@ -245,6 +249,7 @@ pub(crate) struct Body {
     pub bridge_motion: BridgeMotion,
     pub drop_target: bool,
     pub in_expansion: bool,
+    pub floating: bool,
     pub dirty: bool,
     pub content_revision: u64,
     pub bridge: Bridge,
@@ -262,6 +267,7 @@ impl Body {
         self.scale.snap(1.);
         self.scale_x.snap(1.);
         self.nudge.snap(0.);
+        self.slide.snap(0.);
         self.bridge.k.snap(0.);
         for segment in &mut self.segments {
             segment.scale.snap(1.);
@@ -288,6 +294,8 @@ impl Body {
             reveal_side: false,
             taskbar_slot: None,
             nudge: Spring::new(0.),
+            slide: Spring::new(0.),
+            slide_dir: Point::default(),
             micro: Preset::MICRO,
             presence: Presence::Live,
             wait_shape: None,
@@ -296,6 +304,7 @@ impl Body {
             bridge_motion: BridgeMotion::Resting,
             drop_target: false,
             in_expansion: false,
+            floating: false,
             dirty: true,
             content_revision: 0,
             bridge: Bridge::default(),
@@ -316,7 +325,8 @@ impl Body {
         let (mut sx, mut sy) = if reduced {
             (1., 1.)
         } else {
-            center.x += self.nudge.value;
+            center.x += self.nudge.value + self.slide.value * self.slide_dir.x;
+            center.y += self.slide.value * self.slide_dir.y;
             let s = self.scale.value * mix(0.88, 1., visibility);
             (s * self.scale_x.value, s)
         };
@@ -367,7 +377,8 @@ impl Body {
         if reduced {
             return (v, 0., 0.);
         }
-        v.x += self.nudge.velocity();
+        v.x += self.nudge.velocity() + self.slide.velocity() * self.slide_dir.x;
+        v.y += self.slide.velocity() * self.slide_dir.y;
         let reveal = mix(0.88, 1., self.hidden.value.clamp(0., 1.));
         let sy = self.scale.velocity() * reveal + self.scale.value * 0.12 * rate;
         (
@@ -399,9 +410,16 @@ impl Body {
             return None;
         }
         let hover = self.outline.value.clamp(0., 1.);
+        let panel = self.floating && matches!(self.id, BlobId::Expanded(_));
         let (stroke, stroke_alpha) = if let Some(accent) = self.stroke {
             let alpha = f32::from(accent.a) / 255.;
             (accent, (0.60 * alpha, 0.30 * alpha))
+        } else if panel {
+            // 实色面板内描边：顶部 #FFFFFF24 → 底部 #FFFFFF0C。
+            (
+                Color::TEXT_PRIMARY,
+                (f32::from(0x24u8) / 255., f32::from(0x0Cu8) / 255.),
+            )
         } else {
             (
                 Color::TEXT_PRIMARY,
@@ -420,6 +438,7 @@ impl Body {
             shadows: shadows(self.shadow.value),
             stroke,
             stroke_alpha,
+            floating: self.floating,
             z: self.z,
             content_revision: self.content_revision,
             interactive: self.presence == Presence::Live && self.hidden.target != 0.,
@@ -495,16 +514,33 @@ impl Body {
                 .advance(dt, Preset::REDUCED_MICRO, Limits::NORMALIZED);
         }
         self.outline.advance(dt, micro, Limits::NORMALIZED);
-        if !reduced {
-            self.scale.advance(
-                dt,
-                if self.presence == Presence::Retiring {
-                    Preset::CONTENT
+        let expanded = matches!(self.id, BlobId::Expanded(_));
+        if expanded {
+            if reduced {
+                self.scale.snap(1.);
+                self.slide.snap(0.);
+            } else {
+                let preset = if self.presence == Presence::Retiring {
+                    Preset::MORPH_COLLAPSE
                 } else {
-                    micro
-                },
-                Limits::NORMALIZED,
-            );
+                    Preset::MORPH_EXPAND
+                };
+                self.scale.advance(dt, preset, Limits::NORMALIZED);
+                self.slide.advance(dt, preset, Limits::DIP);
+            }
+        }
+        if !reduced {
+            if !expanded {
+                self.scale.advance(
+                    dt,
+                    if self.presence == Presence::Retiring {
+                        Preset::CONTENT
+                    } else {
+                        micro
+                    },
+                    Limits::NORMALIZED,
+                );
+            }
             self.scale_x
                 .advance(dt, Preset::IDLE_PULSE, Limits::NORMALIZED);
             self.nudge.advance(dt, Preset::WHEEL, Limits::DIP);
@@ -526,19 +562,28 @@ impl Body {
             },
             Limits::NORMALIZED,
         );
+        let fade = if expanded {
+            if reduced {
+                Preset::REDUCED_CONTENT
+            } else if self.presence == Presence::Retiring {
+                Preset::EXPAND_FADEOUT
+            } else {
+                Preset::CONTENT
+            }
+        } else if reduced {
+            Preset::REDUCED_MORPH
+        } else if self.presence == Presence::Retiring && self.id.detached() {
+            Preset::CONTENT
+        } else {
+            shape
+        };
         self.opacity.advance(
             if clipped && self.presence == Presence::Retiring {
                 0.
             } else {
                 dt
             },
-            if reduced {
-                Preset::REDUCED_MORPH
-            } else if self.presence == Presence::Retiring && self.id.detached() {
-                Preset::CONTENT
-            } else {
-                shape
-            },
+            fade,
             Limits::NORMALIZED,
         );
         // 退场或被吸收的锚点首次过零即结束，避免回弹后重新成为整簇的光栅参照。
@@ -596,6 +641,7 @@ impl Body {
                 &self.surface_alpha,
                 &self.hidden,
                 &self.nudge,
+                &self.slide,
             ]
             .into_iter()
             .all(Spring::is_settled)
@@ -887,16 +933,16 @@ impl Frame {
             if let Some(c) = self.clusters.iter_mut().find(|c| c.anchor == a) {
                 c.push(i);
                 if !reduced
+                    && !b.floating
                     && let Some(&j) = c
                         .blobs()
                         .iter()
                         .find(|&&j| self.blobs[j].id == BlobId::Anchor(above))
                 {
-                    c.couple(
-                        j,
-                        i,
-                        k_attach(contour_gap(b.contour, self.blobs[j].contour)),
-                    );
+                    let gap = contour_gap(b.contour, self.blobs[j].contour);
+                    // 展开卡独立成组，不参与液桥耦合；仅更多行等紧凑附着体与锚点相连。
+                    let k = k_attach(gap);
+                    c.couple(j, i, k);
                 }
             } else {
                 let mut cluster = Cluster::new(a);

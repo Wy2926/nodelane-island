@@ -198,7 +198,7 @@ impl Editor {
             bottom: y(rect.bottom()),
         };
         let h = self.hwnd();
-        // 当前帧的透明度包含迁移遮挡。只改变子窗合成，不隐藏窗口或释放焦点。
+        // 当前帧的透明度包含内容过渡遮挡。只改变子窗合成，不隐藏窗口或释放焦点。
         let alpha = (opacity * 255.).round() as u8;
         if self.font.is_none() || self.alpha != alpha {
             // SAFETY: 本线程持有分层子窗口，LWA_ALPHA 只使用常量透明度。
@@ -457,7 +457,7 @@ impl App {
     pub(super) fn sync_editor(&mut self, now: Duration) {
         if self.stage.editing() {
             if let Err(error) = self.place_editor() {
-                tracing::warn!(%error, "无法在展开体内编辑");
+                tracing::warn!(%error, "无法在展开卡内编辑");
                 self.stage.handle(Input::CancelInteraction, now);
             } else {
                 return;

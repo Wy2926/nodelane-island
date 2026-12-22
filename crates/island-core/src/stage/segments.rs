@@ -140,33 +140,26 @@ impl<M: TextMeasurer> Stage<M> {
         p.form = form;
     }
 
-    fn focus_index(&self, anchor: Anchor, owners: &[Owner], expanded: Option<&Owner>) -> usize {
-        let minimal = expanded.is_some_and(|owner| {
-            self.segments(&BlobId::Anchor(anchor))
-                .any(|s| s.owner == owner && s.kind == SegmentKind::Minimal)
-        });
+    fn focus_index(&self, anchor: Anchor, owners: &[Owner]) -> usize {
         let hover = self
             .density_hover
             .as_ref()
             .filter(|_| !self.vertical(anchor))
             .filter(|(blob, _)| *blob == BlobId::Anchor(anchor))
-            .map(|(_, owner)| owner)
-            .filter(|owner| !minimal || Some(*owner) != expanded);
+            .map(|(_, owner)| owner);
         let demand = (anchor == Anchor::Dock)
             .then(|| self.arbiter.on_demand().last())
             .flatten();
-        // 显式唤出的来源优先。仍在展开的按需单元由 fold_tail 单独保留。
+        // 显式唤出的来源优先；锚点布局与谁正在展开无关，始终保持原紧凑排列。
         let focus = self
             .focus
             .get(&anchor)
             .or(demand)
             .cloned()
             .map(Owner::Activity);
-        // 展开单元由 fold_tail 保留；轮换时仍须把完整单元的位置让给新焦点。
         hover
             .into_iter()
             .chain(focus.as_ref())
-            .chain(expanded.filter(|_| !minimal))
             .find_map(|o| owners.iter().position(|v| v == o))
             .unwrap_or_else(|| {
                 (0..owners.len())
@@ -180,7 +173,6 @@ impl<M: TextMeasurer> Stage<M> {
         &mut self,
         anchor: Anchor,
         mut owners: Vec<Owner>,
-        expanded: Option<(&Owner, ExpandedSize)>,
     ) -> (Vec<SegmentPlan>, Size) {
         let viewport = self.anchor_viewport(anchor);
         let work = viewport.work;
@@ -210,12 +202,11 @@ impl<M: TextMeasurer> Stage<M> {
             .percent()
             .map_or(limit, |p| limit.min(span * f32::from(p) / 100.));
         let budget = CapsuleBudget { threshold, limit };
-        // 三点紧跟按需项；展开正文时移除入口，避免妨碍锚点吸收。
+        // 三点紧跟按需项；锚点保持完整紧凑内容，不因展开而省略任何单元。
         let selector = if anchor == Anchor::Dock
             && self.arbiter.allows_anchor_click()
             && self.arbiter.demand_candidates().len() > self.arbiter.on_demand().len()
             && let Some(id) = self.arbiter.on_demand().last()
-            && !matches!(expanded, Some((Owner::Activity(owner), _)) if owner == id)
         {
             owners
                 .iter()
@@ -232,7 +223,6 @@ impl<M: TextMeasurer> Stage<M> {
         if !side && owners.len() == 1 {
             self.single_compact(
                 owners.pop().expect("单个单元"),
-                expanded,
                 budget.limit,
                 selector.map(|_| anchor),
                 minimal,
@@ -240,7 +230,6 @@ impl<M: TextMeasurer> Stage<M> {
         } else {
             let peek = self.peek_origin.filter(|_| {
                 !side
-                    && expanded.is_none()
                     && self
                         .density_hover
                         .as_ref()
@@ -249,8 +238,7 @@ impl<M: TextMeasurer> Stage<M> {
             let mut plans = Vec::with_capacity(owners.len() + usize::from(selector.is_some()));
             let mut pointed = None;
             if !owners.is_empty() {
-                let opened = expanded.map(|(o, _)| o);
-                let mut focus = self.focus_index(anchor, &owners, opened);
+                let mut focus = self.focus_index(anchor, &owners);
                 pointed = peek.map(|origin| (origin, owners[focus].clone()));
                 let count = owners.len();
                 for (i, owner) in owners.into_iter().enumerate() {
@@ -268,21 +256,17 @@ impl<M: TextMeasurer> Stage<M> {
                     }
                 }
                 if plans.len() > 1 {
-                    self.fit_segments(anchor, &mut plans, focus, &budget, peek.is_some(), opened);
+                    self.fit_segments(anchor, &mut plans, focus, &budget, peek.is_some());
                 }
             }
             if side {
-                return self.vertical_capsule(plans, expanded);
+                return self.vertical_capsule(plans);
             }
-            self.horizontal_capsule(plans, expanded, pointed, budget.limit)
+            self.horizontal_capsule(plans, pointed, budget.limit)
         }
     }
 
-    fn vertical_capsule(
-        &mut self,
-        mut plans: Vec<SegmentPlan>,
-        expanded: Option<(&Owner, ExpandedSize)>,
-    ) -> (Vec<SegmentPlan>, Size) {
+    fn vertical_capsule(&mut self, mut plans: Vec<SegmentPlan>) -> (Vec<SegmentPlan>, Size) {
         if plans.is_empty() {
             return (plans, Size::new(IDLE_SIZE.height, IDLE_SIZE.width));
         }
@@ -292,12 +276,6 @@ impl<M: TextMeasurer> Stage<M> {
             let h = p.layout.size.height;
             p.rect = Rect::new(-13., y, 26., h);
             y += h + 4.;
-            // 按完整单元保留热区，迁移同 Key 的墨迹不带动上下邻居。
-            if let Some((owner, tier)) = expanded
-                && &p.owner == owner
-            {
-                p.layout = self.layout(owner, p.form, Some(tier));
-            }
         }
         // 单个 Minimal 也保留竖向胶囊的轮廓。
         (plans, Size::new(MIN_COMPACT.height, length.max(52.)))
@@ -306,7 +284,6 @@ impl<M: TextMeasurer> Stage<M> {
     fn single_compact(
         &mut self,
         owner: Owner,
-        expanded: Option<(&Owner, ExpandedSize)>,
         budget: f32,
         selector: Option<Anchor>,
         minimal: bool,
@@ -320,9 +297,6 @@ impl<M: TextMeasurer> Stage<M> {
             Form::compact(CompactKind::Single, budget.min(320.) - extra)
         };
         let mut p = self.segment_plan(owner, form);
-        if let Some((_, tier)) = expanded {
-            p.layout = self.layout(&p.owner, p.form, Some(tier));
-        }
         let size = p.layout.size;
         if let Some(mut entry) = entry {
             let width = size.width + 4. + entry.layout.size.width;
@@ -344,19 +318,11 @@ impl<M: TextMeasurer> Stage<M> {
     fn horizontal_capsule(
         &mut self,
         mut plans: Vec<SegmentPlan>,
-        expanded: Option<(&Owner, ExpandedSize)>,
         peek: Option<(PeekOrigin, Owner)>,
         budget: f32,
     ) -> (Vec<SegmentPlan>, Size) {
         if plans.is_empty() {
             return (plans, IDLE_SIZE);
-        }
-        // Density comes from the intact capsule. Optical padding comes from the
-        // visible ends after the opened Segment has given up its migrated ink.
-        if let Some((owner, tier)) = expanded
-            && let Some(p) = plans.iter_mut().find(|p| p.owner == *owner)
-        {
-            self.omit_migrated(p, tier);
         }
         let first = plans.iter().position(|p| p.layout.size.width > 0.);
         let last = plans.iter().rposition(|p| p.layout.size.width > 0.);
@@ -367,11 +333,6 @@ impl<M: TextMeasurer> Stage<M> {
                 let form = Form::segment(Some(i) == first, Some(i) == last, f32::from_bits(limit));
                 if form != p.form {
                     self.change_form(p, form);
-                    if let Some((owner, tier)) = expanded
-                        && p.owner == *owner
-                    {
-                        self.omit_migrated(p, tier);
-                    }
                 }
             }
         }
@@ -419,13 +380,6 @@ impl<M: TextMeasurer> Stage<M> {
         (plans, Size::new(width, MIN_COMPACT.height))
     }
 
-    fn omit_migrated(&mut self, p: &mut SegmentPlan, tier: ExpandedSize) {
-        p.layout = self.layout(&p.owner, p.form, Some(tier));
-        if p.form == Form::Minimal && !p.layout.has_elements() {
-            Arc::make_mut(&mut p.layout).size.width = 0.;
-        }
-    }
-
     fn shrink_segment(&mut self, plan: &mut SegmentPlan) -> f32 {
         if plan.length() <= 26. {
             return 0.;
@@ -447,7 +401,6 @@ impl<M: TextMeasurer> Stage<M> {
         focus: usize,
         budget: &CapsuleBudget,
         peeking: bool,
-        expanded: Option<&Owner>,
     ) {
         let mut width = capsule_length(plans);
         if width <= budget.threshold {
@@ -479,7 +432,7 @@ impl<M: TextMeasurer> Stage<M> {
         }
         // 用户只指定何时开始精简，真正超出可用长度才把队尾移入更多。
         if width > budget.limit {
-            self.fold_tail(anchor, plans, focus, width, budget.limit, expanded);
+            self.fold_tail(anchor, plans, focus, width, budget.limit);
         }
     }
 
@@ -490,7 +443,6 @@ impl<M: TextMeasurer> Stage<M> {
         focus: usize,
         mut width: f32,
         budget: f32,
-        expanded: Option<&Owner>,
     ) {
         let protected = plans[focus].owner.clone();
         let temporary = self
@@ -502,7 +454,6 @@ impl<M: TextMeasurer> Stage<M> {
         let removable = |p: &SegmentPlan| {
             // 悬停其他 Minimal 时按需项可以收窄，但始终保留它的独立命中区。
             p.owner != protected
-                && Some(&p.owner) != expanded
                 && Some(&p.owner) != temporary.as_ref()
                 && matches!(p.owner, Owner::Activity(_))
         };
@@ -576,7 +527,7 @@ impl<M: TextMeasurer> Stage<M> {
         }
     }
 
-    /// 侧边读数和用户展开体都需要在离开输入窗后继续跟踪指针。peek 仍按自身期限结束。
+    /// 侧边读数和用户展开卡都需要在离开输入窗后继续跟踪指针。peek 仍按自身期限结束。
     pub fn reading_owner(&self) -> Option<&Owner> {
         self.arbiter.decision().expanded.as_ref().or_else(|| {
             let (blob, owner) = self.density_hover.as_ref()?;
@@ -597,7 +548,7 @@ impl<M: TextMeasurer> Stage<M> {
         else {
             return false;
         };
-        // 只保护原单元至读数之间的通道，包含 4 DIP 内沿及降低动态时没有液桥的空隙。
+        // 只保护原单元至读数之间的通道，包含 4 DIP 内沿及过渡空隙。
         self.segments(blob).any(|s| {
             let x = s.rect.midpoint().x;
             let end = card.geom.center().x;
@@ -611,7 +562,7 @@ impl<M: TextMeasurer> Stage<M> {
         if self.menu_open() || self.more_open() {
             return;
         }
-        // 指针经过液桥进入横向读数时维持原单元，不来回收展。
+        // 指针经过过渡通道进入横向读数时维持原单元，不来回收展。
         if self.arbiter.decision().expanded.is_none()
             && !self.capturing()
             && (self
@@ -669,7 +620,7 @@ impl<M: TextMeasurer> Stage<M> {
         let mut current = None;
         if overflow {
             let owners = self.owners(anchor);
-            let focus = self.focus_index(anchor, &owners, None);
+            let focus = self.focus_index(anchor, &owners);
             if let Owner::Activity(id) = &owners[focus] {
                 current = Some(id.clone());
             }

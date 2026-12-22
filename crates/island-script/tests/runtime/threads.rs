@@ -3,6 +3,7 @@ use super::support::{
 };
 use island_core::{
     activity::{ActivityId, AlertSnapshot, HOST_ALERT_CHANNEL, HostCommand, Presentation},
+    scene::BlobId,
     stage::{Gesture, Input, StageEvent},
     view::{Rect, ViewKind},
 };
@@ -361,7 +362,19 @@ fn transient_pager_coalesces_pending_turns_before_the_plugin_resumes() {
             now += Duration::from_millis(20);
             child.advance(0.02, now);
         }
-        let point = child.frame().blobs[0].contour.center;
+        let blobs = &child.frame().blobs;
+        let blob = if i == 0 {
+            blobs
+                .iter()
+                .find(|b| matches!(b.id, BlobId::Anchor(_)))
+                .expect("transient compact anchor")
+        } else {
+            blobs
+                .iter()
+                .find(|b| matches!(b.id, BlobId::Expanded(_)))
+                .expect("transient detached card")
+        };
+        let point = blob.contour.center;
         if i == 0 {
             child.handle(Input::Down(point, Gesture::Left), now);
             child.handle(Input::Up(point), now);

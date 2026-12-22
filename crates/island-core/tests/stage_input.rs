@@ -432,7 +432,7 @@ fn short_and_narrow_work_areas_keep_dock_and_both_header_actions_clickable() {
             h.ticks(180);
             let dock = h.blob(&DOCK).contour.rect();
             let card = h.blob(&CARD).contour.rect();
-            near(card.y, dock.bottom() + 6.);
+            near(card.y, dock.bottom() + 8.);
             assert!(card.bottom() <= height - 8.);
             assert_eq!(
                 h.stage.hit_test(h.segment_center("b")).unwrap().owner,
@@ -483,9 +483,10 @@ fn xl_leaves_the_detached_group_accessible_in_a_short_work_area() {
     let card = h.blob(&BlobId::Expanded(anchor)).contour.rect();
     near(card.y, 8.);
     near(card.height, 260.);
+    // 分离展开卡与锚点胶囊保留 8 DIP 净距。
     near(
         h.blob(&BlobId::Anchor(anchor)).contour.rect().y,
-        card.bottom() + 6.,
+        card.bottom() + 8.,
     );
     assert_eq!(
         h.stage.hit_test(h.segment_center("b")).unwrap().owner,
@@ -659,7 +660,7 @@ fn saved_placement_restores_after_end_fullscreen_and_work_area_change() {
     h.click(restored.midpoint());
     h.ticks(180);
     let expanded = h.blob(&BlobId::Expanded(h.anchor("parked"))).contour.rect();
-    near(expanded.bottom() + 6., restored.y);
+    near(expanded.bottom() + 8., restored.y);
     assert!(expanded.right() <= next.work.right() - 8.);
     h.input(Input::Command(HostCommand::End(id("parked"))));
     h.ticks(180);
@@ -870,8 +871,9 @@ fn switching_monitors_during_collapse_keeps_the_keyed_destination_only() {
         h.ticks(240);
         let mut source = Vec::new();
         h.stage.draw_commands(|c| {
-            if let Paint::Text(run) = c.paint {
-                assert_eq!(c.blob, &expanded);
+            if let Paint::Text(run) = c.paint
+                && c.blob == &expanded
+            {
                 assert_eq!(c.opacity, 1.);
                 source.push(run.text.content.as_ref());
             }

@@ -1,6 +1,6 @@
 use super::*;
 
-// Dock 和正在交接的展开体各占一位。
+// Dock 和正在交接的展开卡各占一位。
 const MAX_ROWS: usize = scene::MAX_CLUSTER_BLOBS - 2;
 const ROW_STEP: f32 = 34. + 6.;
 const MORE: Owner = Owner::Overflow(Anchor::Dock);
@@ -137,7 +137,7 @@ impl<M: TextMeasurer> Stage<M> {
         let step = if bottom { -ROW_STEP } else { ROW_STEP };
         for i in 0..visible {
             let anchor = Anchor::More(i as u8);
-            let (mut segments, size) = self.capsule(anchor, self.owners(anchor), None);
+            let (mut segments, size) = self.capsule(anchor, self.owners(anchor));
             let prev = i == 0 && has_prev;
             let next = i + 1 == visible && has_next;
             let (up, down) = if bottom { (next, prev) } else { (prev, next) };
@@ -152,10 +152,10 @@ impl<M: TextMeasurer> Stage<M> {
             // 各行独立对齐三点。靠边时若按最宽行整体内移，窄行会离开入口、断开液桥。
             let mut rect = if side {
                 self.viewport
-                    .side_rect(dock.rect, cy, size, edge == DockEdge::Left, false)
+                    .side_rect(dock.rect, cy, size, edge == DockEdge::Left)
             } else {
                 self.viewport
-                    .attached_rect(dock.rect, origin.midpoint().x, size, false)
+                    .attached_rect(dock.rect, origin.midpoint().x, size)
             };
             rect.y += step * i as f32;
             rows.push(Target {
@@ -165,8 +165,8 @@ impl<M: TextMeasurer> Stage<M> {
                 rect,
                 radius: size.height * 0.5,
                 origin: Some(origin),
-                absorbed: false,
                 anchor: false,
+                floating: false,
                 z: (3, i as u64 + 1),
                 stroke: None,
             });

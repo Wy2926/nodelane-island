@@ -226,7 +226,7 @@ pub struct ExpandedViews {
     pub center: Option<View>,
     /// Ignored for [`ExpandedSize::S`].
     pub bottom: Option<View>,
-    /// 仅装饰，贴合展开体实时轮廓，不参与正文排版和命中。
+    /// 仅装饰，贴合展开卡实时轮廓，不参与正文排版和命中。
     pub background: Option<View>,
 }
 
@@ -359,7 +359,7 @@ pub struct TransientSnapshot {
     pub anchor: TransientAnchor,
     pub initial: TransientStart,
     pub notify_layout: bool,
-    /// 复用胶囊和旧版分栏。自由根独占整个展开体，不经过分栏布局。
+    /// 复用胶囊和旧版分栏。自由根独占整个展开卡，不经过分栏布局。
     pub views: ActivityViews,
     pub root: Option<Box<TransientRoot>>,
     /// 在插件线程登记唯一的编辑文档，收件箱无需遍历自由根。
@@ -396,7 +396,7 @@ pub struct AlertSnapshot {
     pub duration: Option<Duration>,
     /// Longest queueing time behind a user expansion or earlier `banner`.
     pub ttl: Duration,
-    /// 插件指定的强调色，也用于 `prominent` 展开体的描边。
+    /// 插件指定的强调色，也用于 `prominent` 展开卡的描边。
     pub accent: Option<Color>,
     /// `peek` 使用 Compact，`banner` 和 `prominent` 使用 Expanded；缺失的 Slot 留空。
     pub views: ActivityViews,

@@ -231,7 +231,7 @@ fn pager_readback_preserves_the_header_and_moves_only_the_active_mark() -> TestR
         let center = r.midpoint();
         let dot = |y| Point::new(r.right() - 9., center.y + y);
         let white = bgra(Color::TEXT_PRIMARY);
-        let dim = [64, 64, 64, 255];
+        let dim = over(panel_bgra(), Color::rgba(0xFFFF_FF40), 1.);
         near(d.pixel(&first, dot(-9.)), white);
         near(d.pixel(&first, dot(4.)), dim);
         near(d.pixel(&first, dot(13.)), dim);
@@ -307,7 +307,7 @@ fn segmented_preview_moves_one_tint_and_keeps_the_disabled_label_dim() -> TestRe
     let mut renderer = PreviewRenderer::new()?;
     let accent = Color::rgb(0x64d2ff);
     let labels = ["降噪", "通透", "自适应", "关闭"];
-    let track = over(bgra(Color::ISLAND_BG), Color::SURFACE_SUBTLE, 1.);
+    let track = over(panel_bgra(), Color::SURFACE_SUBTLE, 1.);
     let selected = over(track, accent.accent_button_tints().0, 1.);
     for scale in [1., 1.25, 1.5, 2.] {
         let mut frames = Vec::new();
@@ -345,7 +345,7 @@ fn segmented_preview_moves_one_tint_and_keeps_the_disabled_label_dim() -> TestRe
             };
             let image =
                 renderer.pixels(&response, Presentation::Expanded, None, scale, f32::MAX)?;
-            // 从展开体下边缘回推 M 档底行中心，排除不同 DPI 的阴影留白和取整差异。
+            // 从展开卡下边缘回推 M 档底行中心，排除不同 DPI 的阴影留白和取整差异。
             let center = image.width as i32 / 2;
             let bottom = (0..image.height as i32)
                 .rfind(|&y| pixel(&image, center, y)[3] == 255)
@@ -413,11 +413,11 @@ fn series_readback_distinguishes_centered_waves_from_bands_and_tracks_the_latest
         let wave = d.capture(None)?;
         assert!(d.pixel(&wave, at(10., 12.))[1] > 175);
         assert!((45..70).contains(&d.pixel(&wave, at(50., 12.))[1]));
-        assert_eq!(d.pixel(&wave, at(10., 28.))[1], 0);
+        assert_eq!(d.pixel(&wave, at(10., 28.))[1], panel_bgra()[1]);
         d.activity("record", 1, views(SeriesKind::Equalizer));
         d.settle();
         let eq = d.capture(None)?;
-        assert_eq!(d.pixel(&eq, at(10., 12.))[1], 0);
+        assert_eq!(d.pixel(&eq, at(10., 12.))[1], panel_bgra()[1]);
         assert!(d.pixel(&eq, at(10., 28.))[1] > 175);
         d.activity("record", 1, views(SeriesKind::Sparkline));
         d.settle();
@@ -470,7 +470,7 @@ fn slider_readback_shows_the_thumb_only_during_drag() -> TestResult {
         d.input(Input::Move(mid));
         d.settle();
         let hover = d.capture(None)?;
-        assert_eq!(d.pixel(&hover, thumb)[1], 0);
+        assert_eq!(d.pixel(&hover, thumb)[1], panel_bgra()[1]);
         d.input(Input::Down(mid, Gesture::Left));
         d.input(Input::Move(mid));
         d.settle();
@@ -500,7 +500,10 @@ fn slider_readback_shows_the_thumb_only_during_drag() -> TestResult {
         // 指针仍在轨道上，按下反馈弹簧还未收回时定位点就应消失。
         d.advance(Duration::from_millis(8));
         let released = d.capture(None)?;
-        assert_eq!(d.pixel(&released, Point::new(end.x + 4., mid.y))[1], 0);
+        assert_eq!(
+            d.pixel(&released, Point::new(end.x + 4., mid.y))[1],
+            panel_bgra()[1]
+        );
         d.settle();
         d.capture(None)?;
         assert_idle(&mut d)?;
@@ -1088,7 +1091,7 @@ fn focus_readback_outside_blob_and_after_keyboard_menu() -> TestResult {
 }
 
 #[test]
-fn focus_follows_the_absorbed_expanded_superellipse() -> TestResult {
+fn focus_follows_the_detached_expanded_superellipse() -> TestResult {
     let mut d = Desktop::new(2., false)?;
     let label = |style| Some(View::text("Audio", style).key("label"));
     let id = d.activity(

@@ -6,6 +6,7 @@ use crate::{
 };
 use island_core::{
     DockPosition, IslandScale, MinimalThreshold, MonitorPolicy, ReducedMotionPolicy,
+    VisualMaterial,
     activity::{DetachedGroup, HostCommand, Residency},
     hotkey::{Bindings, CommandTarget, CommandTargets},
     prefs::{PluginHealth, window::Activity},
@@ -85,6 +86,7 @@ pub struct GlobalPreferences {
     pub scale: IslandScale,
     pub minimal_threshold: MinimalThreshold,
     pub reduced_motion: ReducedMotionPolicy,
+    pub material: VisualMaterial,
     pub hide_policy: island_core::stage::HidePolicy,
     pub hotkey: Bindings,
     pub hotkey_error: Option<ConfigDiagnostic>,
@@ -103,6 +105,7 @@ impl Default for GlobalPreferences {
             scale: IslandScale::default(),
             minimal_threshold: MinimalThreshold::default(),
             reduced_motion: ReducedMotionPolicy::default(),
+            material: VisualMaterial::default(),
             hide_policy: island_core::stage::HidePolicy::default(),
             hotkey: Bindings::default(),
             hotkey_error: None,
@@ -395,6 +398,7 @@ impl Diagnostics {
             scale: found.scale,
             minimal_threshold: found.minimal_threshold,
             reduced_motion: found.reduced_motion,
+            material: found.material,
             hide_policy: found.hide_policy.clone(),
             // 非法快捷键仅保留上一次请求，单独暴露错误，不锁住其余偏好。
             hotkey: found

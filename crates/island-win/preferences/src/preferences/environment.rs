@@ -11,7 +11,7 @@ use island_core::{
         PluginHealth,
         window::{AppUpdate, Open, UpdateStage},
     },
-    stage::WindowMode,
+    stage::{VisualMaterial, WindowMode},
 };
 use std::sync::{Arc, LazyLock};
 
@@ -611,6 +611,18 @@ impl Panel {
             locked,
             cx,
         );
+        let material = policy(
+            "外观材质",
+            env.material,
+            [
+                (VisualMaterial::Solid, "纯黑"),
+                (VisualMaterial::Acrylic, "亚克力"),
+                (VisualMaterial::Glass, "液态玻璃"),
+            ],
+            Command::Material,
+            locked,
+            cx,
+        );
         let threshold = policy(
             "精简触发长度",
             env.minimal_threshold,
@@ -660,6 +672,13 @@ impl Panel {
                 "岛的缩放",
                 Some("选定百分比后，岛的大小不再随系统缩放变化。"),
                 scale,
+            ))
+            .child(divider(c))
+            .child(setting(
+                c,
+                "外观材质",
+                Some("纯黑保持不透明；亚克力加入半透明磨砂底色，液态玻璃增加冷色高光与折射边缘。"),
+                material,
             ))
             .child(divider(c))
             .child(setting(

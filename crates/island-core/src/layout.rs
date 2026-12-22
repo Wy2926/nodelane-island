@@ -175,7 +175,7 @@ pub struct ViewPath {
 }
 
 impl ViewPath {
-    /// 同代同布局内可按 Key 重排；横竖 Compact 共享呈现与迁移动效，不共享控件回调。
+    /// 同代同布局内可按 Key 重排；横竖 Compact 共享呈现与内容过渡，不共享控件回调。
     pub fn same_scope(&self, other: &Self) -> bool {
         self.generation == other.generation
             && self.slot.presentation() == other.slot.presentation()
@@ -190,7 +190,7 @@ pub enum Identity {
     Background(Key),
     /// 胶囊主体背景与全幅背景分开续接，同一份 View 可同时用于两者。
     CapsuleBackground(Key),
-    /// 未指定 Key 的后代按相对路径随最近的带 Key 容器迁移。
+    /// 未指定 Key 的后代按相对路径随最近的带 Key 容器参与同呈现过渡与布局对齐。
     Child(Key, Arc<[usize]>),
     /// 分段选择按组和选项的 Key 路由，不能与作者的普通按钮 Key 碰撞。
     Choice(Key, Key),
@@ -1061,7 +1061,7 @@ impl<'a> Measure<'a> {
                     _ => Align::Start,
                 };
                 let count = n.children.len() as u8;
-                // 只有固定内容参与锚点迁移。预排的隐藏页不能抢走 Compact 的同名元素。
+                // 只有固定内容参与锚点摘要对齐。预排的隐藏页不能抢走 Compact 的同名元素。
                 let keys = std::mem::take(&mut out.keys);
                 for (index, child) in n.children.iter().enumerate() {
                     let start = out.primitives.len();
@@ -1086,7 +1086,7 @@ impl<'a> Measure<'a> {
                 if count == 1 {
                     return;
                 }
-                // 只占用展开体原有右内边距，给滑块端点和按钮焦点环留出空间。
+                // 只占用展开卡原有右内边距，给滑块端点和按钮焦点环留出空间。
                 let size = indicator_size(count);
                 let height = size.height.min((out.size.height - 32.).max(0.));
                 rect = Rect::new(
@@ -1256,7 +1256,7 @@ impl<'a> Measure<'a> {
                     cells: cells.into(),
                 })
             }
-            // 背景按原图比例铺满实时轮廓；只由所属 Blob 内轮廓裁剪，不再叠加图片圆角。
+            // 全幅/胶囊主体背景按原图比例铺满实时轮廓；只由所属 Blob 内轮廓裁剪，不再叠加图片圆角。
             ViewKind::Image(i) if n.path.slot.is_background() => {
                 Paint::Image(i.source.clone(), ImageFit::Cover)
             }
@@ -1608,8 +1608,7 @@ pub enum CompactKind {
     Segment { first: bool, last: bool },
 }
 
-/// Expanded is supplied only for an anchor of the same Activity. An empty layout here is
-/// meaningful: the caller uses it to decide whether the anchor can be absorbed.
+/// `anchor` 仅传入同一 Activity 的展开布局，用于对齐共享 Key 的紧凑摘要呈现。
 pub fn compact(
     views: &ActivityViews,
     max_width: f32,
@@ -1620,7 +1619,7 @@ pub fn compact(
     let mut m = Measure::new(text, None, anchor);
     let leading = m.root(views.compact_leading.as_ref(), Slot::CompactLeading, 132.);
     let trailing = m.root(views.compact_trailing.as_ref(), Slot::CompactTrailing, 132.);
-    // 单 Slot 按迁移前的声明判断，展开时只检查该根是否还有内容。
+    // 单 Slot 按声明判断，展开时只检查该根是否还有内容。
     let fit = (views.compact_leading.is_none() || views.compact_trailing.is_none())
         && leading.as_ref().or(trailing.as_ref()).is_some_and(|n| {
             n.view.common.frame.width == Width::Fit && n.max.width > 0. && n.max.height > 0.

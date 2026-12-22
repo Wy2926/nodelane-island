@@ -238,25 +238,21 @@ fn placement_uses_the_nearest_feasible_intersection_of_two_rounded_boundaries() 
 }
 
 #[test]
-fn attachment_flips_clamps_and_keeps_absorbed_top_edges() {
+fn attachment_flips_and_clamps_with_clearance() {
     let v = viewport();
     let size = Size::new(380., 144.);
     assert_eq!(
-        v.attached_rect(Rect::new(0., 8., 34., 34.), 17., size, false),
+        v.attached_rect(Rect::new(0., 8., 34., 34.), 17., size),
         Rect::new(8., 48., 380., 144.)
     );
     assert_eq!(
-        v.attached_rect(Rect::new(748., 510., 34., 34.), 765., size, false),
+        v.attached_rect(Rect::new(748., 510., 34., 34.), 765., size),
         Rect::new(412., 360., 380., 144.)
     );
     let parked = Rect::new(300., 240., 100., 34.);
     assert_eq!(
-        v.attached_rect(parked, parked.midpoint().x, size, true),
-        Rect::new(160., 240., 380., 144.)
-    );
-    assert_eq!(
-        v.attached_rect(parked, 380., size, false),
-        Rect::new(190., 280., 380., 144.)
+        v.attached_rect(parked, parked.midpoint().x, size),
+        Rect::new(160., 280., 380., 144.)
     );
     assert_eq!(bucket_pixels(128., 1.5), 192);
     assert_eq!(bucket_pixels(128.01, 1.5), 256);

@@ -48,7 +48,7 @@ fn toggle_readback_tracks_the_thumb_and_respects_reduced_motion() -> TestResult 
         assert_eq!(d.pixel(&off, left), white);
         near(
             d.pixel(&off, right),
-            over(bgra(Color::ISLAND_BG), Color::SURFACE_SUBTLE, 1.),
+            over(panel_bgra(), Color::SURFACE_SUBTLE, 1.),
         );
         d.input(Input::Move(p));
         d.settle();

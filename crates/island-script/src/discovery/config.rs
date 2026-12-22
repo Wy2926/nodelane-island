@@ -9,7 +9,7 @@ use island_core::{
     arbiter::ChannelOverride,
     hotkey::Bindings,
     prefs::{ChannelMeta, SettingValue, SettingValues, SettingsSchema, ValidationError},
-    stage::{HidePolicy, ReducedMotionPolicy},
+    stage::{HidePolicy, ReducedMotionPolicy, VisualMaterial},
 };
 use serde::Deserialize;
 use std::{collections::BTreeMap, io, path::Path, sync::Arc};
@@ -38,6 +38,8 @@ pub(super) struct Config {
     pub minimal_threshold: MinimalThreshold,
     #[serde(default, with = "MotionPolicy")]
     pub reduced_motion: ReducedMotionPolicy,
+    #[serde(default, with = "MaterialPolicy")]
+    pub material: VisualMaterial,
     pub fullscreen_hide: Option<bool>,
     #[serde(default)]
     pub maximized_hide: bool,
@@ -152,6 +154,14 @@ enum MotionPolicy {
     System,
     Reduced,
     Full,
+}
+
+#[derive(Deserialize)]
+#[serde(remote = "VisualMaterial", rename_all = "lowercase")]
+enum MaterialPolicy {
+    Solid,
+    Acrylic,
+    Glass,
 }
 
 #[derive(Deserialize)]

@@ -488,7 +488,7 @@ impl Snapshot {
             compact_trailing: self.slot(compact, "trailing", Slot::CompactTrailing)?,
             ..Default::default()
         };
-        // 同一胶囊内共用 Key，切换方向或展开时允许复用 Key 做形变迁移。
+        // 同一胶囊内共用 Key，切换方向或换档时用于内容过渡与布局对齐；分离展开不跨 Blob 迁移。
         self.keys.clear();
         Ok(views)
     }
@@ -956,7 +956,7 @@ pub(crate) fn transient_views(
         };
         (views, Some(Box::new(root)), tree.actions)
     } else {
-        // __index 可以动态生成 View，分栏与 root 判定必须使用同一次读取的展开体。
+        // __index 可以动态生成 View，分栏与 root 判定必须使用同一次读取的展开视图数据。
         let compact = table.get("compact")?;
         let (views, actions) = slot_views(table, &compact, &expanded)?;
         validate_content(&views, "Transient", compact_required)?;

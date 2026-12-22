@@ -452,7 +452,7 @@ impl<M: TextMeasurer> Stage<M> {
         let zone = if dock.is_empty() {
             self.idle_zone()
         } else {
-            let (_, size) = self.capsule(Anchor::Dock, dock, None);
+            let (_, size) = self.capsule(Anchor::Dock, dock);
             self.dock_rect(size).outset(DROP_MARGIN)
         };
         // 先认领任务栏，再让工作区避让；同侧依次排队，Dock 永远优先。
@@ -469,7 +469,7 @@ impl<M: TextMeasurer> Stage<M> {
                     .then_some((side, r))
             });
             self.parks.get_mut(&key).expect("活跃的停放分组").slot = slot;
-            let (_, size) = self.capsule(anchor, self.owners(anchor), None);
+            let (_, size) = self.capsule(anchor, self.owners(anchor));
             let park = self.parks.get_mut(&key).expect("已登记停放分组");
             if let Some((side, r)) = slot {
                 park.center = side.in_slot(r, size).midpoint();

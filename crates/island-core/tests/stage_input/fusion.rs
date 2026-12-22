@@ -233,7 +233,7 @@ fn restoring_a_group_keeps_first_occurrences_in_order_in_the_slots_and_next_plac
 }
 
 #[test]
-fn a_click_suppresses_hover_on_the_segment_that_moves_under_the_pointer() {
+fn a_click_keeps_segments_in_place_and_does_not_hover_its_neighbor() {
     let mut h = Host::new(false);
     let mut first = keyed_snapshot("first", 3);
     first.views.compact_leading = Some(View::text("Wide segment", TextStyle::Label).key("element"));
@@ -242,6 +242,7 @@ fn a_click_suppresses_hover_on_the_segment_that_moves_under_the_pointer() {
     h.upsert(snapshot("third", 1));
     h.ticks(180);
     let slot = h.segment("first").rect;
+    let second_slot = h.segment("second").rect;
     let click = Point::new(slot.right() - 5., slot.midpoint().y);
     h.input(Input::Move(click));
     h.ticks(160);
@@ -249,10 +250,13 @@ fn a_click_suppresses_hover_on_the_segment_that_moves_under_the_pointer() {
     h.click(click);
     for _ in 0..180 {
         h.tick();
+        // 展开卡独立出现，锚点分段不吸收、不重新排布。
+        assert_eq!(h.segment("first").rect, slot);
+        assert_eq!(h.segment("second").rect, second_slot);
         near(h.segment("second").surface_alpha, 0.);
     }
-    let second = Some(Owner::Activity(id("second")));
-    assert_eq!(h.stage.hit_test(click).unwrap().owner, second);
+    let first = Some(Owner::Activity(id("first")));
+    assert_eq!(h.stage.hit_test(click).unwrap().owner, first);
     for distance in [0., 1., 1.99] {
         h.input(Input::Move(Point::new(click.x + distance, click.y)));
         for _ in 0..40 {
@@ -261,8 +265,8 @@ fn a_click_suppresses_hover_on_the_segment_that_moves_under_the_pointer() {
         }
     }
     let moved = Point::new(click.x + 2., click.y);
-    assert_eq!(h.stage.hit_test(moved).unwrap().owner, second);
+    assert_eq!(h.stage.hit_test(moved).unwrap().owner, first);
     h.input(Input::Move(moved));
     h.ticks(180);
-    near(h.segment("second").surface_alpha, 41. / 255.);
+    near(h.segment("first").surface_alpha, 41. / 255.);
 }

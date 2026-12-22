@@ -88,7 +88,10 @@ struct Foreground {
 
 impl Foreground {
     fn transparent(&self) -> bool {
-        self.ex_style.contains(WS_EX_LAYERED | WS_EX_TRANSPARENT)
+        // 截图/录屏工具的覆盖层通常是无任务栏工具窗（可为 XAML NOREDIRECTIONBITMAP），
+        // 不是前台应用；避免在截图覆盖层出现时触发全屏/最大化隐藏。
+        self.ex_style.contains(WS_EX_TOOLWINDOW)
+            || self.ex_style.contains(WS_EX_LAYERED | WS_EX_TRANSPARENT)
             || matches!(self.layered_attributes, Some((flags, 0)) if flags.contains(LWA_ALPHA))
     }
 
@@ -753,6 +756,12 @@ mod tests {
             (WS_EX_LAYERED, Some((LWA_ALPHA, 255)), true),
             (WS_EX_LAYERED, None, true),
             (WS_EX_TRANSPARENT, None, true),
+            (WS_EX_TOOLWINDOW, None, false),
+            (
+                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                None,
+                false,
+            ),
         ] {
             let window = Foreground {
                 ex_style,
@@ -819,6 +828,11 @@ mod tests {
         assert!(!window.maximized(OTHER, TARGET));
         window.ex_style = WS_EX_TRANSPARENT | WS_EX_LAYERED;
         assert!(!window.maximized(TARGET, TARGET));
+        // 截图工具覆盖层等工具窗不参与前台应用的最大化/全屏判定。
+        window.style = WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_MAXIMIZE;
+        window.ex_style = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+        assert!(!window.maximized(TARGET, TARGET));
+        assert!(!window.fullscreen(TARGET, BOUNDS, None));
     }
 
     #[test]
@@ -852,6 +866,24 @@ mod tests {
             classify(WindowMode::Fullscreen, &policy, 0),
             Context::Fullscreen
         );
+    }
+
+    #[test]
+    fn screenshot_and_recording_tool_overlays_are_not_fullscreen_apps() {
+        // 实测窗口样式：Windows 截图工具覆盖层与 QQ 截图覆盖层。
+        for (style, ex_style) in [(0x14C00000u32, 0x200188u32), (0x94000000, 0x08000088)] {
+            let window = Foreground {
+                style: WINDOW_STYLE(style),
+                ex_style: WINDOW_EX_STYLE(ex_style),
+                layered_attributes: None,
+                frame: BOUNDS,
+                client: BOUNDS,
+            };
+            for state in [None, Some(QUNS_RUNNING_D3D_FULL_SCREEN)] {
+                assert!(!window.fullscreen(TARGET, BOUNDS, state));
+            }
+            assert!(!window.maximized(TARGET, TARGET));
+        }
     }
 
     #[test]

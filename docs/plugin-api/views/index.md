@@ -45,7 +45,7 @@ local compact = { leading = ui.hstack {
 } }
 ```
 
-宿主 0.3.0 起，`expanded.background` 可在四个 Slot 下方铺满画布，0.4.7 起也支持图像。它不占排版空间，也不计入有效内容。宿主 0.4.10 起，顶层 `background` 可按相同规则铺满 Activity 所在的收起胶囊，见[主体背景](canvas.md#主体背景)。Activity 和 Transient 可在 M / L / XL 的 `bottom` 放置滚动正文。
+宿主 0.3.0 起，`expanded.background` 可在四个 Slot 下方铺满画布，0.4.7 起也支持图像。纯黑外观下它是叠在宿主实色面板之上的装饰罩染，最大权重 `30%`；亚克力/液态玻璃下作为插件主题层直接叠在全局材质之上。它不占排版空间，也不计入有效内容；正文与操作必须留在 Slot 中，不得依赖卡片透明或玻璃效果。宿主 0.4.10 起，顶层 `background` 也可铺满 Activity 所在的收起胶囊，见[主体背景](canvas.md#主体背景)。Activity 和 Transient 可在 M / L / XL 的 `bottom` 放置滚动正文。
 
 Alert 不能声明 `xl`。强提醒由宿主强制使用 XL，即使声明 `s`，此时 `bottom` 也可交互。切回 S 后，迟到的调整会被丢弃。
 
@@ -75,11 +75,11 @@ local leading = ui.hstack { spacing = 6,
 
 先按边界限制尺寸，再分配余量；达到上限的项让出余量。下限之和超出 Slot 时先收紧间距，再等比压缩下限。宽或高为零的子树没有命中区，显式限为零也使迟到动作失效。`ui.list` 固定排版，只接受 `key` 和列表项。
 
-## Key 与迁移
+## Key 与过渡
 
 同一对象和操作保留 `key`。切换目标或动作时换 Key。普通 View 不能使用保留前缀 `\0list\0`（`\0` 是 NUL）。
 
-同一 Activity 或同一次 Transient 发布内，胶囊与展开体按显式 Key 或带 Key 容器内的相对子路径迁移。需要同时显示两份时用不同 Key。同一布局内重复 Key 仅树序第一项获得稳定身份；横竖 Compact 可复用 Key，控件回调按实际方向分别解析。
+同一 Activity 或同一次 Transient 发布内，显式 Key 及带 Key 容器内的相对子路径用于同一呈现内的内容过渡、控件身份、滚动阅读位置与动作路由。分离展开下，锚点胶囊与展开卡各自独立渲染完整内容树，不跨 Blob 迁移或扣除节点；同一 Key 可同时在 Compact 与 Expanded 各显示一份，回调按各自呈现解析。同一布局内重复 Key 仅树序第一项获得稳定身份；横竖 Compact 可复用 Key，控件回调按实际方向分别解析。
 
 宿主负责动效、拖动、融合和 Placement。插件可为 Transient 指定首发锚点，最终位置由宿主确定。Alert 和 Transient 不可拖动。
 

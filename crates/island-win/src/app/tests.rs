@@ -507,8 +507,8 @@ impl Drop for OwnedRegion {
 }
 
 #[test]
-fn work_area_region_matches_all_settled_contours_and_every_liquid_bridge_row() -> Result<(), Error>
-{
+fn work_area_region_matches_all_settled_contours_and_keeps_the_detached_gap_transparent()
+-> Result<(), Error> {
     let _desktop = init_desktop()?;
     for scale in [1., 1.25, 1.5, 2., 2.5] {
         let rect = RECT {
@@ -582,29 +582,34 @@ fn work_area_region_matches_all_settled_contours_and_every_liquid_bridge_row() -
             .unwrap()
             .contour;
         let x = display.screen(anchor.center).x;
-        let start = display.screen(Point::new(0., anchor.rect().bottom())).y;
-        let end = display.screen(Point::new(0., expanded.rect().y)).y;
-        assert!(end - start >= 5);
-        let mut inside = 0;
+        let start = display.rect.top + (anchor.rect().bottom() * scale).ceil() as i32;
+        let end = display.rect.top + (expanded.rect().y * scale).floor() as i32;
+        // 锚点与浮卡之间保留 8 DIP 净距：透明间隙不进入输入窗口，但逻辑保护区覆盖走廊。
+        assert!(end - start >= 4, "gap rows {start}..{end} at scale {scale}");
         for y in start..end {
-            for x in x - 70..=x + 70 {
-                let p = POINT { x, y };
-                let hit = frame.hit(display.point(p)).is_some();
-                inside += usize::from(hit);
-                assert_eq!(
-                    installed.contains(p, display),
-                    hit,
-                    "gap x={x}, y={y}, scale={scale}"
+            for px in x - 70..=x + 70 {
+                let p = POINT { x: px, y };
+                let logical = display.point(p);
+                assert!(
+                    frame.hit(logical).is_none(),
+                    "gap x={px}, y={y}, scale={scale}"
+                );
+                assert!(
+                    !installed.contains(p, display),
+                    "gap x={px}, y={y}, scale={scale}"
+                );
+                assert!(
+                    stage.keeps_user_expansion(logical),
+                    "corridor x={px}, y={y}, scale={scale}"
                 );
             }
         }
-        assert!(inside > 0);
     }
     Ok(())
 }
 
 #[test]
-fn moving_contours_pass_through_blank_pixels_and_retiring_expansions_release_their_bridge()
+fn moving_contours_pass_through_blank_pixels_and_retiring_expansions_release_the_detached_card()
 -> Result<(), Error> {
     let _desktop = init_desktop()?;
     let display = Display::primary()?;
@@ -646,9 +651,11 @@ fn moving_contours_pass_through_blank_pixels_and_retiring_expansions_release_the
             break;
         }
     }
-    let bridge = display.screen(Point::new(anchor.center.x, anchor.rect().bottom() + 1.));
-    let point = display.point(bridge);
-    assert!(stage.is_settled() && stage.frame().hit(point).is_some());
+    let gap = display.screen(Point::new(anchor.center.x, anchor.rect().bottom() + 1.));
+    let point = display.point(gap);
+    assert!(stage.is_settled() && stage.frame().hit(point).is_none());
+    assert!(stage.keeps_user_expansion(point));
+    assert!(!OwnedRegion::from_window(window.0).contains(gap, display));
     stage.handle(Input::OutsideDown, now);
     let mut installs = 0;
     for _ in 0..120 {
@@ -656,14 +663,15 @@ fn moving_contours_pass_through_blank_pixels_and_retiring_expansions_release_the
         stage.advance(dt.as_secs_f32(), now);
         let frame = stage.frame();
         installs += usize::from(region.update(&window, display, frame)?);
-        // 退场动画仍绘制液桥，但命中区只剩原位不动的 Dock。
+        // 退场期间卡片立即撤销命中，锚点保持原位且不填充间隙。
         assert!(frame.hit(point).is_none());
-        assert!(!OwnedRegion::from_window(window.0).contains(bridge, display));
+        assert!(!OwnedRegion::from_window(window.0).contains(gap, display));
         if stage.is_settled() {
             break;
         }
     }
     assert!(stage.is_settled());
+    // 退场开始立即撤销卡片命中，输入区一次更新即回到原位锚点。
     assert_eq!(installs, 1);
     Ok(())
 }

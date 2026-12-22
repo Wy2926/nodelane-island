@@ -168,7 +168,7 @@ impl Snapshot {
         );
         let mut center = View::zstack(Align::Center, vec![label]);
         let Some(key) = key else {
-            // 只读时仍保留读数的相对子路径 [1, 0]，让同 Key 的读数跨呈现迁移。
+            // 只读时仍保留读数的相对子路径 [1, 0]，让同 Key 读数在 Compact 与 Expanded 各保持身份。
             return Ok(View::hstack(0., vec![View::spacer(0.).frame(Some(0.), None), center]).kind);
         };
         center.common.frame.width = Width::Fill;

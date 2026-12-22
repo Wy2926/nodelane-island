@@ -11,7 +11,7 @@ use crate::{
     monitor,
     native::*,
     region::InputRegion,
-    render::{Renderer, TextLayouts, device_loss},
+    render::{BACKDROP_POLL_INTERVAL, Renderer, TextLayouts, device_loss},
     taskbar, top_bar,
 };
 use island_core::{
@@ -21,7 +21,7 @@ use island_core::{
     geometry::Point,
     hotkey::Bindings,
     scene::{BlobId, Frame},
-    stage::{Gesture, HidePolicy, Input, NavigationKey, StageEvent},
+    stage::{Gesture, HidePolicy, Input, NavigationKey, StageEvent, VisualMaterial},
 };
 use std::{
     os::windows::io::{AsRawHandle, OwnedHandle},
@@ -40,7 +40,11 @@ use windows::{
             SystemServices::{MK_LBUTTON, MK_MBUTTON, MK_RBUTTON, MK_XBUTTON1, MK_XBUTTON2},
             Threading::INFINITE,
         },
-        UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+        UI::{
+            Controls::WM_MOUSELEAVE,
+            Input::KeyboardAndMouse::*,
+            WindowsAndMessaging::{GetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, *},
+        },
     },
     core::w,
 };
@@ -137,6 +141,7 @@ struct App {
     #[cfg(any(test, debug_assertions, feature = "dev-tools"))]
     test: bool,
     windows_visible: bool,
+    capture_excluded: bool,
     redraw: bool,
     captured: Option<Gesture>,
     tracking_leave: bool,
@@ -218,6 +223,7 @@ impl App {
             #[cfg(any(test, debug_assertions, feature = "dev-tools"))]
             test,
             windows_visible: false,
+            capture_excluded: false,
             redraw: true,
             captured: None,
             tracking_leave: false,
@@ -390,13 +396,24 @@ impl App {
 
     fn apply_screenshot_hide(&self, hide: bool) {
         // 正文编辑框是输入窗的子窗口。Windows 只能在顶层窗口设置捕获限制，两个窗口须同步切换。
-        for window in self
-            .surfaces()
-            .flat_map(|w| [&w.render_window, &w.input_window])
-        {
-            if let Err(error) = window.exclude_from_capture(hide) {
+        for w in self.surfaces() {
+            if let Some(renderer) = &w.renderer {
+                renderer.set_capture_hidden(hide);
+            } else if let Err(error) = w.render_window.exclude_from_capture(hide) {
                 tracing::warn!(%error, "screenshot exclusion failed");
             }
+            if let Err(error) = w.input_window.exclude_from_capture(hide) {
+                tracing::warn!(%error, "screenshot exclusion failed");
+            }
+        }
+    }
+
+    /// 截图/录屏中是否隐藏岛只由「截图中隐藏 NodeLane Island」开关决定；材质抓取时临时排除自身。
+    fn sync_capture_exclusion(&mut self) {
+        let hide = self.stage.hide_policy().screenshot;
+        if hide != self.capture_excluded {
+            self.apply_screenshot_hide(hide);
+            self.capture_excluded = hide;
         }
     }
 
@@ -733,6 +750,7 @@ impl App {
                 Message::Input(Input::HidePolicy(policy, _)) => {
                     if policy != *self.stage.hide_policy() {
                         self.apply_screenshot_hide(policy.screenshot);
+                        self.capture_excluded = policy.screenshot;
                         self.sample_foreground(now, Some(policy));
                     }
                 }
@@ -1153,7 +1171,7 @@ impl App {
         self.sync_editor(now);
         self.keyboard_focus = None;
         self.return_focus_after_press = false;
-        // 菜单或更多关闭后可退回普通钩子，普通钩子失败后不再为同一展开体逐帧重试。
+        // 菜单或更多关闭后可退回普通钩子，普通钩子失败后不再为同一展开卡逐帧重试。
         if !pointer_popup {
             self.unobserved_expansion = self.stage.reading_owner().cloned();
         }
@@ -1249,7 +1267,7 @@ impl App {
     }
 
     fn user_expanded(&self) -> bool {
-        // 更多与 Activity 展开体共用阅读保护区和移出到期复核。
+        // 更多与 Activity 展开卡共用阅读保护区和移出到期复核。
         self.stage.more_open() || matches!(self.stage.reading_owner(), Some(Owner::Activity(_)))
     }
 
@@ -1605,6 +1623,47 @@ impl App {
         )?)
     }
 
+    fn poll_backdrop(&mut self) -> bool {
+        if self.stage.material() == VisualMaterial::Solid {
+            if let Some(renderer) = &mut self.renderer {
+                renderer.poll_backdrop(false);
+            }
+            return false;
+        }
+        let active = self.display_on != Some(false)
+            && self.windows_visible
+            && !self.stage.frame().blobs.is_empty();
+        let changed = self
+            .renderer
+            .as_mut()
+            .is_some_and(|renderer| renderer.poll_backdrop(active));
+        if changed {
+            self.redraw = true;
+        }
+        changed
+    }
+
+    fn poll_backdrops(&mut self) -> bool {
+        let main = self.poll_backdrop();
+        let transient = self
+            .transient
+            .as_mut()
+            .is_some_and(|transient| transient.window.poll_backdrop());
+        main || transient
+    }
+
+    fn backdrop_wait(&self) -> Option<Duration> {
+        let active = |t: &Self| {
+            t.stage.material() != VisualMaterial::Solid
+                && t.display_on != Some(false)
+                && t.windows_visible
+                && !t.stage.frame().blobs.is_empty()
+                && t.renderer.is_some()
+        };
+        (active(self) || self.transient.as_ref().is_some_and(|t| active(&t.window)))
+            .then_some(BACKDROP_POLL_INTERVAL)
+    }
+
     fn needs_windows(&self) -> bool {
         if self.stage.concealed() {
             self.windows_visible && !self.stage.is_settled()
@@ -1664,13 +1723,24 @@ impl App {
     }
 
     fn create_renderer(&mut self) -> Result<(), Error> {
-        self.renderer = Some(Renderer::new(
+        let renderer = Renderer::new(
             self.render_window.0,
             self.display.scale,
             self.layouts.clone(),
             #[cfg(any(test, debug_assertions, feature = "dev-tools"))]
             self.test,
-        )?);
+        )?;
+        // 渲染器创建前可能已由截图开关直接设置过窗口亲和性，先对齐后台采样的持久排除状态。
+        let mut affinity = 0u32;
+        // SAFETY: 只查询本线程持有的渲染窗口当前捕获排除值。
+        let hidden = self.capture_excluded
+            || self.stage.hide_policy().screenshot
+            || unsafe {
+                GetWindowDisplayAffinity(self.render_window.0, &mut affinity).is_ok()
+                    && affinity == WDA_EXCLUDEFROMCAPTURE.0
+            };
+        renderer.set_capture_hidden(hidden);
+        self.renderer = Some(renderer);
         Ok(())
     }
 
@@ -1680,6 +1750,7 @@ impl App {
         let has_blobs = !self.stage.frame().blobs.is_empty();
         let show = self.needs_windows();
         let visibility_changed = show != self.windows_visible;
+        self.sync_capture_exclusion();
         if self.renderer.is_none() && has_blobs {
             self.create_renderer()?;
         }
@@ -1891,6 +1962,7 @@ fn run_app<F: FnMut(StageEvent)>(
         if !app.messages(&rx, start, &mut dispatch)? {
             break;
         }
+        app.poll_backdrops();
         if app
             .surfaces()
             .all(|w| w.stage.frame().blobs.is_empty() && w.stage.is_settled())
@@ -2022,6 +2094,13 @@ fn run_app<F: FnMut(StageEvent)>(
             app.burst = None;
             app.displayed = None;
             let deadline = app.input_deadline();
+            let backdrop = app
+                .backdrop_wait()
+                .map(|interval| start.elapsed() + interval);
+            let deadline = match (deadline, backdrop) {
+                (Some(input), Some(backdrop)) => Some(input.min(backdrop)),
+                (input, backdrop) => input.or(backdrop),
+            };
             #[cfg(any(test, debug_assertions, feature = "dev-tools"))]
             let deadline = deadline
                 .into_iter()

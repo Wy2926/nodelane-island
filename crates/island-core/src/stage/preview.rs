@@ -25,7 +25,7 @@ pub fn settled<M: TextMeasurer>(
     // 按能完整容纳 XL 的工作区排版，缩略时不触发窄屏重排或向上展开。
     let (width, height, _) = ExpandedSize::Xl.dimensions(f32::MAX);
     let width = width + 32.;
-    let area = Rect::new(-width * 0.5, 0., width, 2. * TOP_MARGIN + 34. + 6. + height);
+    let area = Rect::new(-width * 0.5, 0., width, 2. * TOP_MARGIN + 34. + 8. + height);
     let mut stage = Stage::new(
         Viewport {
             monitor: area,
@@ -48,7 +48,7 @@ pub fn settled<M: TextMeasurer>(
         Some(_) => Presentation::Expanded,
         None => presentation,
     });
-    // 只冻结循环动效，保留完整动效下的锚点、液桥和形状。
+    // 只冻结循环动效，保留完整动效下的锚点和浮卡形状。
     stage.content.static_preview = true;
     let id = ActivityId::new("preview", "preview");
     if let Some(level) = level {

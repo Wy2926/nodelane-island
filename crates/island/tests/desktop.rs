@@ -58,7 +58,7 @@ fn production_stage_draws_demo_views_restores_detached_activity_and_reaches_zero
         "Compact-Hover",
         "Segment-Hover-Slide",
         "On-Demand",
-        "Migration",
+        "Opening",
         "Expanded-M",
         "Reduced-Motion",
         "Fade",
@@ -67,7 +67,7 @@ fn production_stage_draws_demo_views_restores_detached_activity_and_reaches_zero
         "Pager-Queue",
         "Segment-Switch",
         "Numeric",
-        "Timer-Absorbed",
+        "Timer-Solo",
         "Drag-Bridge",
         "Detached",
         "Detached-Expanded",
@@ -103,10 +103,10 @@ fn production_stage_draws_demo_views_restores_detached_activity_and_reaches_zero
         let clusters = count(line, "clusters");
         assert!(count(line, "presents") > 0 && clusters >= 1 && blobs >= clusters);
         match name {
-            "Compact" | "Compact-Hover" | "On-Demand" | "Timer-Absorbed" | "Fused" | "Minimal"
-            | "Minimal-Hover" | "Overflow" => assert_eq!((clusters, blobs), (1, 1), "{line}"),
-            "Migration" | "Expanded-M" | "Reduced-Motion" | "Segment-Switch" | "Pager-Playback"
-            | "Pager-Lyrics" | "Pager-Queue" => {
+            "Compact" | "Compact-Hover" | "On-Demand" | "Fused" | "Minimal" | "Minimal-Hover"
+            | "Overflow" => assert_eq!((clusters, blobs), (1, 1), "{line}"),
+            "Opening" | "Expanded-M" | "Reduced-Motion" | "Segment-Switch" | "Pager-Playback"
+            | "Pager-Lyrics" | "Pager-Queue" | "Timer-Solo" => {
                 assert_eq!((clusters, blobs), (1, 2), "{line}")
             }
             "Detached" | "Restored" | "Desktop-Fused" | "Group-Move" => {

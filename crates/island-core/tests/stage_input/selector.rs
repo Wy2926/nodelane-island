@@ -590,7 +590,7 @@ fn threshold_cancels_only_the_click_and_the_body_can_still_expand_or_tear_out() 
         h.stage.presentation(&id("T1")),
         Some(Presentation::Expanded)
     );
-    assert_eq!(h.stage.segments(&DOCK).count(), 1);
+    assert_eq!(h.stage.segments(&DOCK).count(), 2);
     h.input(Input::OutsideDown);
     h.ticks(180);
     open(&mut h);

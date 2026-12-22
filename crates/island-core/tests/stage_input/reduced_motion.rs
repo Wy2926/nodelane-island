@@ -50,10 +50,14 @@ fn a_banner_replaces_the_auto_hidden_bar_with_its_normal_idle_anchor() {
         let y = viewport().work.y + 8.;
         if reduced {
             near(h.blob(&dock).contour.blob.height, 24.);
-            near(expanded.contour.rect().y, y + 24. + 6.);
+            // 提醒浮卡在降低动态效果下仍保持 8 DIP 独立净距。
+            near(expanded.contour.rect().y, y + 24. + 8.);
         } else {
-            assert_eq!(h.stage.frame().blobs.len(), 1);
-            near(expanded.contour.rect().y, y);
+            // 提醒浮卡保留原 Idle 胶囊并以 8 DIP 净距独立悬浮，不并入锚点。
+            assert_eq!(h.stage.frame().blobs.len(), 2);
+            near(h.blob(&dock).contour.blob.height, 24.);
+            near(expanded.contour.rect().y, y + 24. + 8.);
+            near(contour_gap(h.blob(&dock).contour, expanded.contour), 8.);
         }
         assert_eq!(expanded.opacity, 1.);
     }

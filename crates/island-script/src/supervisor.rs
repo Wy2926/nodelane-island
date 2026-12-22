@@ -12,7 +12,7 @@ use crate::{
 use island_core::{
     DockPosition, IslandScale, MinimalThreshold, MonitorPolicy,
     hotkey::Bindings,
-    stage::{HidePolicy, Input, ReducedMotionPolicy},
+    stage::{HidePolicy, Input, ReducedMotionPolicy, VisualMaterial},
 };
 use std::{
     collections::BTreeSet,
@@ -331,6 +331,7 @@ fn supervise(
         scale: None,
         minimal_threshold: None,
         reduced_motion: None,
+        material: None,
         hide_policy: None,
         hotkey: None,
     };
@@ -362,6 +363,7 @@ struct Coordinator {
     scale: Option<IslandScale>,
     minimal_threshold: Option<MinimalThreshold>,
     reduced_motion: Option<ReducedMotionPolicy>,
+    material: Option<VisualMaterial>,
     hide_policy: Option<HidePolicy>,
     hotkey: Option<Bindings>,
 }
@@ -563,6 +565,9 @@ impl Coordinator {
         }
         if self.reduced_motion.replace(found.reduced_motion) != Some(found.reduced_motion) {
             out.control(Input::ReducedMotionPolicy(found.reduced_motion));
+        }
+        if self.material.replace(found.material) != Some(found.material) {
+            out.control(Input::VisualMaterial(found.material));
         }
         // 两个开关和白名单一起送达，避免一次配置修改产生中间状态。
         if self.hide_policy.as_ref() != Some(&found.hide_policy) {

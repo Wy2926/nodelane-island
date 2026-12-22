@@ -28,6 +28,9 @@ use presentations::Presentations;
 use selector::Selector;
 pub use visibility::{Foreground, HidePolicy, WindowMode};
 
+/// 分离展开卡在该不透明度以下不接受卡片内部命中。
+const CARD_HIT_OPACITY: f32 = 0.65;
+
 use crate::{
     COLLAPSE_DELAY, HOVER_DELAY, LEAVE_MARGIN, SpringPreset as Preset,
     activity::*,
@@ -136,6 +139,25 @@ impl ReducedMotionPolicy {
     }
 }
 
+/// 岛主体的渲染材质：默认纯黑保持既有视觉，亚克力与液态玻璃为可选半透明主题。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VisualMaterial {
+    #[default]
+    Solid,
+    Acrylic,
+    Glass,
+}
+
+impl VisualMaterial {
+    pub const fn index(self) -> u32 {
+        match self {
+            Self::Solid => 0,
+            Self::Acrylic => 1,
+            Self::Glass => 2,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Input {
     Command(HostCommand),
@@ -177,9 +199,10 @@ pub enum Input {
     AutoHideDock(bool),
     AvoidCloseButtons(bool),
     ExpandOnHover(bool),
+    VisualMaterial(VisualMaterial),
     BeginNavigation,
     EndNavigation,
-    /// 撤销胶囊拖动、菜单或导航，不代替用户关闭展开体。
+    /// 撤销胶囊拖动、菜单或导航，不代替用户关闭展开卡。
     CancelInteraction,
     Key(NavigationKey),
     /// Release of a menu or button activation key (Enter or Space).
@@ -434,8 +457,10 @@ struct Target {
     radius: f32,
     /// Screen-space destination inside the anchor, also used for generation.
     origin: Option<Rect>,
-    absorbed: bool,
+    /// 锚点对应的展开已开启：禁止拖动锚点、抑制悬停缩放。
     anchor: bool,
+    /// 独立浮卡：与锚点留 8 DIP 净距且不建立液桥，用于全部展开卡与提醒。
+    floating: bool,
     z: (u8, u64),
     stroke: Option<Color>,
 }
@@ -447,6 +472,7 @@ pub struct Stage<M> {
     taskbars: Vec<Taskbar>,
     top_bars: Vec<Rect>,
     avoid_close_buttons: bool,
+    material: VisualMaterial,
     avoidance: avoidance::Avoidance,
     minimal_threshold: MinimalThreshold,
     /// 主屏在首位。只有 Dock 使用 viewport；各工作区共享互不重叠的桌面 DIP 坐标。
@@ -510,8 +536,10 @@ pub struct Stage<M> {
     stationary_wheel: bool,
     dirty: bool,
     last_targets: Vec<Target>,
+    /// 上一帧是否按全屏提醒例外裁剪了非锚点 Blob。
+    frame_fullscreen: bool,
     focus: HashMap<Anchor, ActivityId>,
-    /// 单元收缩或按钮触发展开体换档时，保留锚点和静止指针的原点击位置。
+    /// 单元收缩或按钮触发展开卡换档时，保留锚点和静止指针的原点击位置。
     stationary_click: Option<(BlobId, Point)>,
     departing: Option<Anchor>,
     density_hover: Option<(BlobId, Owner)>,
@@ -530,6 +558,7 @@ impl<M: TextMeasurer> Stage<M> {
             taskbars: Vec::new(),
             top_bars: Vec::new(),
             avoid_close_buttons: false,
+            material: VisualMaterial::default(),
             avoidance: avoidance::Avoidance::default(),
             minimal_threshold: MinimalThreshold::default(),
             monitors: Vec::new(),
@@ -587,6 +616,7 @@ impl<M: TextMeasurer> Stage<M> {
             stationary_wheel: false,
             dirty: true,
             last_targets: Vec::new(),
+            frame_fullscreen: false,
             focus: HashMap::new(),
             stationary_click: None,
             departing: None,
@@ -603,6 +633,9 @@ impl<M: TextMeasurer> Stage<M> {
     }
     pub fn frame(&self) -> &Frame {
         &self.frame
+    }
+    pub fn material(&self) -> VisualMaterial {
+        self.material
     }
     /// 宿主在归还键盘焦点前确认交接意图；实际开窗请求仍由 drain_events 分发。
     pub fn preferences_pending(&self) -> bool {
@@ -866,6 +899,12 @@ impl<M: TextMeasurer> Stage<M> {
             | Input::Commands(..)
             | Input::ExpandCommand(..) => {}
             Input::AvoidCloseButtons(enabled) => self.avoid_close_buttons = enabled,
+            Input::VisualMaterial(material) => {
+                if self.material != material {
+                    self.material = material;
+                    self.dirty = true;
+                }
+            }
             Input::CloseButtons(buttons) => self.avoidance.observe(buttons),
             Input::Viewport(viewport) => {
                 if self.viewport.monitor != viewport.monitor {
@@ -1042,7 +1081,7 @@ impl<M: TextMeasurer> Stage<M> {
                     && !(self.dock_bar && blob.dock())
                     && (matches!(blob, BlobId::Anchor(_)) || self.has_pages())
                 {
-                    // 展开体只吞掉落在自身的滚轮。先节流再累积，避免被忽略的半格抵消下一格。
+                    // 展开卡只吞掉落在自身的滚轮。先节流再累积，避免被忽略的半格抵消下一格。
                     self.wheel_delta += i64::from(delta);
                     if self.wheel_delta.abs() >= 120 {
                         let reverse = self.wheel_delta < 0;
@@ -1099,11 +1138,15 @@ impl<M: TextMeasurer> Stage<M> {
         if self.reduced == reduced {
             return;
         }
-        // Capture the last drawn migration before removing its parent transforms.
+        // 降低动态切换前先冻结当前内容形态，随后移除父级变换。
         self.content.reduce(reduced, &self.bodies);
         self.reduced = reduced;
-        if reduced && let Some(menu) = &mut self.menu {
-            menu.reduce(self.cursor);
+        if reduced {
+            // 降低动态下悬停反馈无需进入防抖等待，立即生效且不留下唤醒定时。
+            self.hover_at = None;
+            if let Some(menu) = &mut self.menu {
+                menu.reduce(self.cursor);
+            }
         }
         for body in &mut self.bodies {
             if reduced {
@@ -1334,6 +1377,7 @@ impl<M: TextMeasurer> Stage<M> {
             }
         }
         let fullscreen_alert = self.arbiter.hidden() && self.arbiter.decision().expanded.is_some();
+        self.frame_fullscreen = fullscreen_alert;
         self.frame
             .rebuild(&self.bodies, self.reduced, fullscreen_alert);
         let concealed = self.concealed();
@@ -1505,18 +1549,6 @@ impl<M: TextMeasurer> Stage<M> {
                 slot.geom.hold_horizontal(waiting);
             }
             b.advance(dt, self.reduced, self.now, fading_ink);
-            // 降动效的宽高弹簧可能先触及限速，按实时尺寸贴边，避免旧胶囊从展开体后露出。
-            if self.reduced
-                && let Some(pin) = &self.pin
-                && pin.center_offset().is_none()
-                && matches!(b.id, BlobId::Expanded(_))
-                && !b.geom.settled()
-            {
-                let size = Size::new(b.geom.width.value, b.geom.height.value);
-                let center = pin.place(self.viewport, size).midpoint();
-                b.geom.x.value = center.x;
-                b.geom.y.value = center.y;
-            }
         }
         self.content
             .advance(dt, self.now, self.reduced, &self.bodies, departure);

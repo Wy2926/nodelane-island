@@ -672,7 +672,7 @@ impl Painter {
                             colors,
                         )?));
                     }
-                    // 迁移时字号与 View 分别缩放；在字号变换前固定实时视口，连同高亮一起裁剪。
+                    // 内容过渡时字号与 View 分别缩放；在字号变换前固定实时视口，连同高亮一起裁剪。
                     let clip = if c.text_offset.is_some() {
                         Some(r)
                     } else if entry.ink.is_some() && entry.size.height > c.layout_size.height {

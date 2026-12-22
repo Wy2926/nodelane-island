@@ -1,21 +1,25 @@
 use super::*;
 
-// Preserve the attachment's near edge while growing or shrinking its silhouette.
-fn at_attachment_edge(mut slot: Rect, expansion: Rect, anchor: Point, side: bool) -> Rect {
-    if side {
-        slot.x = if expansion.midpoint().x < anchor.x {
-            expansion.right() - slot.width
+// Direction from the card toward its anchor, used for the 8 DIP entry slide.
+fn slide_dir_between(from: Rect, card: Rect) -> Point {
+    let from = from.midpoint();
+    let to = card.midpoint();
+    let d = Point::new(from.x - to.x, from.y - to.y);
+    if d.x.abs() >= d.y.abs() {
+        if d.x.abs() > 0.01 {
+            Point::new(d.x.signum(), 0.)
         } else {
-            expansion.x
-        };
-        return slot;
-    }
-    slot.y = if expansion.midpoint().y < anchor.y {
-        expansion.bottom() - slot.height
+            Point::default()
+        }
+    } else if d.y.abs() > 0.01 {
+        Point::new(0., d.y.signum())
     } else {
-        expansion.y
-    };
-    slot
+        Point::default()
+    }
+}
+
+fn slide_dir(anchor: &Body, card: Rect) -> Point {
+    slide_dir_between(anchor.contour(false).rect(), card)
 }
 
 impl<M: TextMeasurer> Stage<M> {
@@ -28,18 +32,19 @@ impl<M: TextMeasurer> Stage<M> {
             }
             return limits;
         }
-        // 宽度交给档位扣除屏幕留白；工作区四边各留 8，给锚点及净距留 34 + 6。
+        // 宽度交给档位扣除屏幕留白；工作区四边各留 8，另为锚点 34 + 净距 8 预留 42。
         let anchor = match &self.arbiter.decision().expanded {
             Some(Owner::Activity(id)) => self.anchor_for(id).unwrap_or(Anchor::Dock),
             _ => Anchor::Dock,
         };
         let viewport = self.anchor_viewport(anchor);
         let work = viewport.work;
-        // 主岛的 Activity 和 Alert 仍允许与锚点重叠，保留原来的最小分栏高度。
+        // 分离展开卡不得盖住锚点或越出工作区：主轴预留锚点 34 + 净距 8 + 两侧 16 = 58。
         let (width, height) = if self.vertical(anchor) {
-            (work.width - 24., work.height - 16.)
+            // 档位按屏宽再扣 32 DIP，补回后才能得到 work.width - 58 的卡片上限。
+            (work.width - 58. + 32., work.height - 16.)
         } else {
-            (work.width + 16., work.height - 56.)
+            (work.width + 16., work.height - 58.)
         };
         Size::new(viewport.monitor.width.min(width), height.max(100.))
     }
@@ -53,7 +58,7 @@ impl<M: TextMeasurer> Stage<M> {
         if matches!(form, Form::Overflow(_) | Form::Selector) {
             return self.more.clone();
         }
-        // 同屏换向也会交换锚点占用的轴；迁移时省略哪些 Key 同样取决于展开体的可用宽高。
+        // 同屏换向也会交换锚点占用的轴；展开卡的可用宽高取决于当前锚点方向。
         let limits = if matches!(form, Form::Expanded(_)) || omit.is_some() {
             self.expanded_limits()
         } else {
@@ -68,7 +73,7 @@ impl<M: TextMeasurer> Stage<M> {
         if let Some(layout) = self.cache.get(&key) {
             return layout.clone();
         }
-        // 仅重排锚点时需要展开体中实际可见的 Key，直接复用对应档位的布局。
+        // 仅重排锚点时需要展开卡中实际可见的 Key，直接复用对应档位的布局。
         let expanded = omit.map(|tier| self.layout(owner, Form::Expanded(tier), None));
         let v = match owner {
             Owner::Overflow(_) => unreachable!("宿主入口没有插件视图"),
@@ -196,6 +201,10 @@ impl<M: TextMeasurer> Stage<M> {
         // Hidden has no visible layout, but its Blobs must also reveal on the new monitor.
         let hidden_targets = self.concealed().then(|| self.targets());
         let targets = hidden_targets.as_deref().unwrap_or(&self.last_targets);
+        let detached_work_area = self
+            .pin
+            .as_ref()
+            .is_some_and(transient::Pin::retained_work_area_anchor);
         let pivot = self.work_pivot();
         self.bodies.retain_mut(|body| {
             // 只换停靠位置时，独立停放的胶囊继续自己的动画。
@@ -203,7 +212,12 @@ impl<M: TextMeasurer> Stage<M> {
                 return true;
             }
             if let Some(target) = targets.iter().find(|t| t.id == body.id) {
-                body.geom = BoxMotion::new_at(target.rect, target.radius, pivot);
+                let body_pivot = if detached_work_area && matches!(body.id, BlobId::Expanded(_)) {
+                    None
+                } else {
+                    pivot
+                };
+                body.geom = BoxMotion::new_at(target.rect, target.radius, body_pivot);
                 body.taskbar_slot = target.taskbar_slot;
                 // 胶囊变窄时，同一帧就可能把单元折叠到三点入口。
                 for segment in &mut body.segments {
@@ -260,9 +274,6 @@ impl<M: TextMeasurer> Stage<M> {
             let side = self.vertical(a);
             let left = self.edge(a) == Some(DockEdge::Left);
             let attachment = expanded.as_ref().filter(|(anchor, ..)| *anchor == a);
-            let migration = attachment
-                .filter(|(.., o)| matches!(o, Owner::Activity(_)))
-                .map(|(_, t, _, o)| (o, *t));
             let bar = a == Anchor::Dock && self.dock_bar;
             let (mut segments, size) = if bar {
                 (
@@ -274,8 +285,11 @@ impl<M: TextMeasurer> Stage<M> {
                     },
                 )
             } else {
-                self.capsule(a, self.owners(a), migration)
+                self.capsule(a, self.owners(a))
             };
+            // 锚点保持紧凑布局尺寸与位置；卡片始终作为独立浮卡出现。
+            let card_layout = attachment
+                .map(|(_, tier, _, owner)| self.layout(owner, Form::Expanded(*tier), None));
             let park = match a {
                 Anchor::Dock | Anchor::More(_) => None,
                 Anchor::Detached(id) => Some(&self.parks[&id]),
@@ -283,35 +297,31 @@ impl<M: TextMeasurer> Stage<M> {
             let moving = a == Anchor::Dock && self.dock_drag.is_some();
             let raised = attachment.is_some() || a == Anchor::Dock && self.more_open();
             let taskbar = self.anchor_taskbar(a);
-            let mut rect = match (park, taskbar) {
-                (Some(_), Some((side, slot))) => side.in_slot(slot, size),
-                (Some(p), None) => Rect::around(p.center, size),
-                (None, _) if moving => self.dragged_dock(size),
-                (None, _) => self.dock_rect(size),
-            };
-            if !moving && raised && taskbar.is_some() {
-                // 高任务栏或 Idle 的上留白可能超过液桥连接上限，展开期间将锚点靠向工作区。
-                rect.y = rect.y.min(viewport.work.bottom() + 6.);
-            } else if !moving && bar {
-                // 小黑条贴所在区域外缘，落入任务栏后仍留在原空隙内。
-                match self.dock_position.edge() {
-                    DockEdge::Top => rect.y = self.dock_top(viewport),
-                    DockEdge::Bottom => {
-                        rect.y =
-                            self.taskbar_slot().unwrap_or(viewport.work).bottom() - size.height;
-                    }
-                    DockEdge::Left => rect.x = viewport.work.x,
-                    DockEdge::Right => rect.x = viewport.work.right() - size.width,
-                }
-            }
-            let center = rect.midpoint();
-            let absorbed = attachment.is_some()
-                && !self.arbiter.hidden()
-                && match segments.as_slice() {
-                    [] => !self.reduced,
-                    [only] => !self.reduced && migration.is_some() && !only.layout.has_elements(),
-                    _ => false,
+            let mut rect = {
+                let mut rect = match (park, taskbar) {
+                    (Some(_), Some((side, slot))) => side.in_slot(slot, size),
+                    (Some(p), None) => Rect::around(p.center, size),
+                    (None, _) if moving => self.dragged_dock(size),
+                    (None, _) => self.dock_rect(size),
                 };
+                if !moving && raised && taskbar.is_some() {
+                    // 高任务栏或 Idle 上留白下展开时，将锚点靠向工作区以保持 8 DIP 净距且不越界。
+                    rect.y = rect.y.min(viewport.work.bottom() + 6.);
+                } else if !moving && bar {
+                    // 小黑条贴所在区域外缘，落入任务栏后仍留在原空隙内。
+                    match self.dock_position.edge() {
+                        DockEdge::Top => rect.y = self.dock_top(viewport),
+                        DockEdge::Bottom => {
+                            rect.y =
+                                self.taskbar_slot().unwrap_or(viewport.work).bottom() - size.height;
+                        }
+                        DockEdge::Left => rect.x = viewport.work.x,
+                        DockEdge::Right => rect.x = viewport.work.right() - size.width,
+                    }
+                }
+                rect
+            };
+            let center = rect.midpoint();
             let rank = if raised {
                 3
             } else if moving {
@@ -330,20 +340,20 @@ impl<M: TextMeasurer> Stage<M> {
                     let local = item.filter(|_| segments.len() > 1).map(|p| p.rect);
                     let origin =
                         local.map_or(rect, |r| crate::motion::translated(r, center.x, center.y));
-                    let cx = origin.midpoint().x;
-                    let layout = self.layout(owner, Form::Expanded(*tier), None);
+                    let layout = card_layout.expect("attached expansion has a layout");
                     let size = layout.size;
                     let radius = layout.radius;
-                    let rect = if side {
-                        viewport.side_rect(rect, origin.midpoint().y, size, left, absorbed)
+                    // 卡片始终以锚点中心定位；切换展开单元时卡片矩形保持不动。
+                    let card_rect = if side {
+                        viewport.floating_side_rect(rect, rect.midpoint().y, size, left)
                     } else {
-                        viewport.attached_rect(rect, cx, size, absorbed)
+                        viewport.floating_rect(rect, rect.midpoint().x, size)
                     };
                     Target {
                         id: BlobId::Expanded(a),
                         taskbar_slot: None,
                         radius,
-                        rect,
+                        rect: card_rect,
                         origin: Some(origin),
                         segments: vec![SegmentPlan {
                             owner: owner.clone(),
@@ -352,8 +362,8 @@ impl<M: TextMeasurer> Stage<M> {
                             layout,
                             rect: Rect::around(Point::default(), size),
                         }],
-                        absorbed: false,
                         anchor: false,
+                        floating: true,
                         z: (4, 0),
                         stroke: *stroke,
                     }
@@ -369,16 +379,16 @@ impl<M: TextMeasurer> Stage<M> {
                     }
                     self.side_readout(a, rect, &mut segments)
                 });
-            // 上下都放不下时，翻到上方的展开体会被工作区顶边推回。临时让锚点下移，
+            const GAP: f32 = 8.;
+            // 上下都放不下时，翻到上方的展开卡会被工作区顶边推回。临时让锚点下移，
             // 保留同组其他单元的命中区；不改 Placement，收起后回到停放点。
-            if !absorbed
-                && !side
+            if !side
                 && matches!(a, Anchor::Detached(_))
                 && let Some(card) = &expansion
                 && card.rect.y < rect.y
             {
                 let limit = viewport.work.bottom() - 8. - rect.height;
-                rect.y = rect.y.max((card.rect.bottom() + 6.).min(limit));
+                rect.y = rect.y.max((card.rect.bottom() + GAP).min(limit));
             }
             targets.push(Target {
                 id: BlobId::Anchor(a),
@@ -387,8 +397,8 @@ impl<M: TextMeasurer> Stage<M> {
                 rect,
                 radius: rect.capsule_radius(),
                 origin: None,
-                absorbed,
                 anchor: attachment.is_some(),
+                floating: false,
                 z,
                 stroke: None,
             });
@@ -457,13 +467,7 @@ impl<M: TextMeasurer> Stage<M> {
             s.layout = Arc::new(layout::minimal(views, Some(&layout), &self.measurer));
         }
         let size = layout.size;
-        let rect = viewport.side_rect(
-            anchor,
-            cy,
-            size,
-            self.edge(a) == Some(DockEdge::Left),
-            false,
-        );
+        let rect = viewport.side_rect(anchor, cy, size, self.edge(a) == Some(DockEdge::Left));
         Some(Target {
             id: BlobId::Expanded(a),
             taskbar_slot: None,
@@ -478,7 +482,7 @@ impl<M: TextMeasurer> Stage<M> {
                 rect: Rect::around(Point::default(), size),
             }],
             anchor: false,
-            absorbed: false,
+            floating: false,
             z: (4, 0),
             stroke: None,
         })
@@ -489,22 +493,9 @@ impl<M: TextMeasurer> Stage<M> {
             BlobId::Expanded(a) => self.body(&BlobId::Anchor(a)),
             _ => self.body(&BlobId::Anchor(Anchor::Dock)),
         };
-        let mut rect = match target.id {
-            BlobId::Expanded(_) => source
-                .and_then(|b| {
-                    let owner = &target.segments.first()?.owner;
-                    (b.segments.len() > 1)
-                        .then(|| {
-                            b.segments
-                                .iter()
-                                .find(|s| &s.owner == owner)
-                                .map(|s| b.segment(s, self.reduced).rect)
-                        })
-                        .flatten()
-                })
-                .or_else(|| source.map(|b| b.surface_rect(b.geom.rect())))
-                .or(target.origin)
-                .unwrap_or(target.rect),
+        let expanded = matches!(target.id, BlobId::Expanded(_));
+        let rect = match target.id {
+            BlobId::Expanded(_) => target.rect,
             BlobId::Anchor(Anchor::More(_)) if !self.reduced => {
                 target.origin.expect("更多行从三点长出")
             }
@@ -515,20 +506,24 @@ impl<M: TextMeasurer> Stage<M> {
             ),
             _ => target.rect,
         };
-        let offset = self.pin.as_ref().and_then(transient::Pin::center_offset);
-        if self.reduced && offset.is_none() && matches!(target.id, BlobId::Expanded(_)) {
-            // Grow on the expansion side of the gap; keep the source ink on
-            // its own silhouette throughout the fade out.
-            rect = at_attachment_edge(
-                rect,
-                target.rect,
-                rect.midpoint(),
-                self.vertical(*target.id.anchor()),
-            );
-        }
+        let detached_work_area = matches!(target.id, BlobId::Expanded(_))
+            && self
+                .pin
+                .as_ref()
+                .is_some_and(transient::Pin::retained_work_area_anchor);
+        let offset = if detached_work_area {
+            Some(Point::default())
+        } else {
+            self.pin.as_ref().and_then(transient::Pin::center_offset)
+        };
+        let pivot = if detached_work_area {
+            None
+        } else {
+            self.work_pivot()
+        };
         let mut body = Body::new(
             target.id,
-            BoxMotion::new_at(rect, rect.capsule_radius(), self.work_pivot()),
+            BoxMotion::new_at(rect, rect.capsule_radius(), pivot),
             source.map_or(0., |b| b.shadow.value),
         );
         body.center_offset = offset.unwrap_or_default();
@@ -545,14 +540,20 @@ impl<M: TextMeasurer> Stage<M> {
             body.bridge.connected = true;
         }
         if let Some(source) = source
-            && matches!(target.id, BlobId::Expanded(_))
+            && expanded
         {
             body.hidden = source.hidden;
-            if source.segments.len() <= 1 {
-                body.scale = source.scale;
-                body.scale_x = source.scale_x;
-                body.nudge = source.nudge;
+            body.scale_x = source.scale_x;
+            // 浮卡以固定卡片矩形入场；降低动态只保留透明度淡入。
+            if !self.reduced {
+                body.scale.snap(0.94);
+                body.scale.target = 1.;
+                body.slide.snap(8.);
+                body.slide.target = 0.;
+                body.slide_dir = slide_dir(source, rect);
             }
+            body.opacity.snap(0.);
+            body.opacity.target = 1.;
         }
         self.bodies.push(body);
     }
@@ -567,7 +568,6 @@ impl<M: TextMeasurer> Stage<M> {
         };
         let old = self.last_targets.iter().find(|t| t.id == target.id);
         let old_count = old.map_or(0, |t| t.segments.len());
-        let old_attachment = old.is_some_and(|t| t.anchor);
         let changed = old != Some(target);
         let ink_changed = old.is_none_or(|t| t.segments != target.segments);
         let existed = self.body(&target.id).is_some();
@@ -577,11 +577,52 @@ impl<M: TextMeasurer> Stage<M> {
         let now = self.now;
         let reduced = self.reduced;
         let expanded = matches!(target.id, BlobId::Expanded(_));
+        let entering = expanded
+            && (!existed
+                || self
+                    .body(&target.id)
+                    .is_some_and(|b| b.presence == Presence::Retiring));
+        let dir = (entering && !reduced)
+            .then(|| {
+                self.body(&BlobId::Anchor(*target.id.anchor()))
+                    .map(|src| slide_dir(src, target.rect))
+                    .or_else(|| {
+                        target
+                            .origin
+                            .filter(|_| self.pin.is_some())
+                            .map(|src| slide_dir_between(src, target.rect))
+                    })
+            })
+            .flatten();
         let edge = self.dock_position.edge();
         let moving_dock = self.dock_drag.is_some() && target.id.dock();
         let readout = expanded && matches!(target.segments[0].form, Form::Compact(..));
-        let pivot = self.work_pivot();
+        let detached_work_area = matches!(target.id, BlobId::Expanded(_))
+            && self
+                .pin
+                .as_ref()
+                .is_some_and(transient::Pin::retained_work_area_anchor);
+        let pivot = if detached_work_area {
+            None
+        } else {
+            self.work_pivot()
+        };
         let b = self.body_mut(&target.id).expect("target has a Body");
+        if entering {
+            // 首次入场从固定卡片矩形的收拢状态开始；收起途中重新展开则从当前状态续接。
+            if !existed {
+                if !reduced {
+                    b.scale.snap(0.94);
+                    b.slide.snap(8.);
+                }
+                b.opacity.snap(0.);
+            }
+            if !reduced {
+                b.scale.target = 1.;
+                b.slide.target = 0.;
+                b.slide_dir = dir.unwrap_or_default();
+            }
+        }
         if target.id.moves_with(Anchor::Dock) {
             b.reveal_side = edge.vertical();
             b.reveal_offset = if matches!(edge, DockEdge::Bottom | DockEdge::Right) {
@@ -594,12 +635,12 @@ impl<M: TextMeasurer> Stage<M> {
         let shape = if flight == Some(Flight::Restoring) {
             Preset::MORPH_ELASTIC
         } else if expanded || target.id.more() {
-            if !existed || b.presence == Presence::Retiring {
+            if entering {
                 Preset::MORPH_EXPAND
             } else {
                 Preset::MORPH_RETARGET
             }
-        } else if target.anchor && !target.absorbed && target.rect.width < b.geom.width.value {
+        } else if target.rect.width < b.geom.width.value {
             // 单侧收窄也会移动中心。即使上一轮重排未结束，锚点也要用临界阻尼收窄。
             Preset::MORPH_ANCHOR
         } else if target.id.dock()
@@ -608,10 +649,6 @@ impl<M: TextMeasurer> Stage<M> {
         {
             // 途中增减单元仍续接定位弹簧，入场弹簧的大幅回弹会把 Dock 推出工作区。
             Preset::MORPH_RETARGET
-        } else if target.anchor && !old_attachment {
-            Preset::MORPH_EXPAND
-        } else if old_attachment && !target.anchor {
-            Preset::MORPH_COLLAPSE
         } else if let Some(preset) = special {
             preset
         } else if count < old_count {
@@ -633,9 +670,9 @@ impl<M: TextMeasurer> Stage<M> {
         };
         if reduced {
             b.wait_shape = None;
-        } else if target.id.dock() && old_count > 0 && count == 0 && !target.anchor {
+        } else if target.id.dock() && old_count > 0 && count == 0 {
             b.wait_shape = Some(now.saturating_add(Duration::from_millis(20)));
-        } else if count > 0 || target.anchor {
+        } else if count > 0 {
             b.wait_shape = None;
         }
         if ink_changed || !existed {
@@ -661,12 +698,8 @@ impl<M: TextMeasurer> Stage<M> {
             }
         }
         b.owner = target.segments.first().map(|p| p.owner.clone());
-        b.presence = if target.absorbed {
-            Presence::Absorbed
-        } else {
-            Presence::Live
-        };
-        b.opacity.target = if target.absorbed { 0. } else { 1. };
+        b.presence = Presence::Live;
+        b.opacity.target = 1.;
         b.in_expansion = target.anchor || expanded;
         b.hidden.target = if shown { 1. } else { 0. };
         if !shown && !existed {
@@ -675,9 +708,9 @@ impl<M: TextMeasurer> Stage<M> {
         b.exponent.target = if expanded && !readout { 3.6 } else { 2. };
         b.z = target.z;
         b.stroke = target.stroke;
+        b.floating = target.floating;
         b.drop_target = !expanded
             && !target.id.more()
-            && !target.anchor
             && !moving_dock
             && matches!(flight, None | Some(Flight::Parked));
         b.bridge_motion = match flight {
@@ -697,7 +730,6 @@ impl<M: TextMeasurer> Stage<M> {
     }
 
     fn retire_bodies(&mut self, targets: &[Target]) {
-        let pivot = self.work_pivot();
         for b in &mut self.bodies {
             if targets.iter().any(|t| t.id == b.id) {
                 continue;
@@ -733,45 +765,23 @@ impl<M: TextMeasurer> Stage<M> {
                     }
                     b.shape = Preset::MORPH_COLLAPSE;
                 }
-                BlobId::Expanded(a) => {
-                    if let Some(anchor) = targets.iter().find(|t| t.id == BlobId::Anchor(a)) {
-                        let origin = anchor
-                            .segments
-                            .iter()
-                            .find(|p| Some(&p.owner) == b.owner.as_ref())
-                            .filter(|_| anchor.segments.len() > 1)
-                            .map_or(anchor.rect, |p| {
-                                crate::motion::translated(
-                                    p.rect,
-                                    anchor.rect.midpoint().x,
-                                    anchor.rect.midpoint().y,
-                                )
-                            });
-                        let origin = if self.reduced && pivot.is_none() {
-                            at_attachment_edge(
-                                origin,
-                                b.geom.rect(),
-                                anchor.rect.midpoint(),
-                                anchor.rect.height > anchor.rect.width,
-                            )
-                        } else {
-                            origin
-                        };
-                        b.geom.target_at(origin, origin.capsule_radius(), pivot);
-                        b.exponent.target = 2.;
-                    } else if self.pin.is_some() && self.reduced && new_exit {
+                BlobId::Expanded(_) => {
+                    b.exponent.target = 2.;
+                    if self.pin.is_some() && self.reduced && new_exit {
                         b.geom = BoxMotion::new_at(
                             b.geom.rect(),
                             b.geom.radius.value,
                             Some(b.geom.center()),
                         );
                         b.exponent.snap(b.exponent.value);
-                    } else if self.pin.is_some()
-                        && !self.reduced
-                        && let Some(origin) = self.last_targets.first().and_then(|t| t.origin)
-                    {
-                        b.geom.target_at(origin, origin.capsule_radius(), pivot);
-                        b.exponent.target = 2.;
+                    }
+                    // 收起时几何保持卡片矩形，仅做向锚点的缩放、位移与淡出。
+                    if self.reduced {
+                        b.scale.target = 1.;
+                        b.slide.target = 0.;
+                    } else {
+                        b.scale.target = 0.96;
+                        b.slide.target = 6.;
                     }
                     b.shape = Preset::MORPH_COLLAPSE;
                 }
@@ -934,7 +944,12 @@ impl<M: TextMeasurer> Stage<M> {
                     t.id == p.hit.blob && Some(&t.segments[0].owner) == p.hit.owner.as_ref()
                 })
         });
-        if targets == self.last_targets && wheel.is_none() && handoff_at.is_none() {
+        if targets == self.last_targets
+            && wheel.is_none()
+            && handoff_at.is_none()
+            && self.frame_fullscreen
+                == (self.arbiter.hidden() && self.arbiter.decision().expanded.is_some())
+        {
             self.feedback();
             self.collect_notices();
             return;
@@ -969,7 +984,7 @@ impl<M: TextMeasurer> Stage<M> {
         let expansion = |targets: &[Target]| {
             targets
                 .iter()
-                // 侧边悬停读数复用展开体的几何，但不占展开位，也不能撤销操作授权。
+                // 侧边悬停读数复用展开布局的几何，但不占展开位，也不能撤销操作授权。
                 .find(|t| {
                     matches!(t.id, BlobId::Expanded(_))
                         && matches!(t.segments[0].form, Form::Expanded(_))
@@ -1004,7 +1019,7 @@ impl<M: TextMeasurer> Stage<M> {
                 })
         };
         let peek = peek(&targets) != peek(&self.last_targets);
-        // 应用目标会收窄甚至吸收锚点，须先在触发展开的这一帧命中 Compact。
+        // 展开卡与锚点各自独立命中，触发展开时仍先按当帧 Compact 槽位判定。
         let open_page = self.opening_page(&targets, open_at);
         let mut plans = Vec::new();
         for target in &targets {
@@ -1043,6 +1058,8 @@ impl<M: TextMeasurer> Stage<M> {
                     layout: &p.layout,
                     center,
                     accent: p.accent,
+                    detached: matches!(target.id, BlobId::Expanded(_))
+                        && matches!(p.form, Form::Expanded(_)),
                 });
             }
         }

@@ -18,6 +18,10 @@ impl Pin {
             .map(|(_, pivot)| Point::new(0.5 - pivot.x, 0.5 - pivot.y))
     }
 
+    pub(super) fn retained_work_area_anchor(&self) -> bool {
+        self.work_area.is_some() && !self.direct
+    }
+
     fn work_pivot(&self, work: Rect) -> Option<Point> {
         let (align, pivot) = self.work_area?;
         // 只为最小轮廓向内避让。直接给位置弹簧提供定位点，避免从不同尺寸的中心反算时跨过半像素。
@@ -33,16 +37,21 @@ impl Pin {
         ))
     }
 
-    fn gap(&self) -> f32 {
+    pub(super) fn gap(&self) -> f32 {
         if self.attached { 6. } else { 12. }
     }
+
+    // 分离展开卡与锚点胶囊/来源的固定净距；紧凑胶囊仍沿用 gap()。
+    const CARD_GAP: f32 = 8.;
+    const COMPACT_HEIGHT: f32 = 34.;
 
     pub fn available(&self, viewport: Viewport) -> Size {
         let work = viewport.work;
         let r = self.origin;
         let mut w = work.width - 16.;
         let mut h = work.height - 16.;
-        let margin = crate::TOP_MARGIN + self.gap();
+        let margin = crate::TOP_MARGIN + Self::CARD_GAP;
+        let compact = !self.direct;
         if let Some((align, pivot)) = self.work_area {
             // 定位点两侧都要容得下支点分出的部分。
             let limit = |length: f32, a: f32, p: f32| {
@@ -57,19 +66,53 @@ impl Pin {
             };
             w = limit(w, align.x, pivot.x);
             h = limit(h, align.y, pivot.y);
+            if compact {
+                let point = self.work_pivot(work).expect("工作区定位点");
+                let top = point.y - Self::COMPACT_HEIGHT * pivot.y;
+                let below = work.bottom() - 8. - (top + Self::COMPACT_HEIGHT + Self::CARD_GAP);
+                let above = (top - Self::CARD_GAP) - (work.y + 8.);
+                h = h.min(below.max(above).max(1.));
+            }
         } else if self.side {
             w = w.min((r.x - work.x).max(work.right() - r.right()) - margin);
+        } else if compact {
+            // 展开卡位于保留的紧凑锚点外侧，预排时扣除锚点高度与 8 DIP 净距。
+            let anchor = self.place(
+                viewport,
+                Size::new(Self::COMPACT_HEIGHT, Self::COMPACT_HEIGHT),
+                self.gap(),
+            );
+            let room = if anchor.midpoint().y <= r.midpoint().y {
+                anchor.y - Self::CARD_GAP - (work.y + 8.)
+            } else {
+                work.bottom() - 8. - (anchor.bottom() + Self::CARD_GAP)
+            };
+            h = h.min(room.max(1.));
         } else {
             let room = (r.y - work.y).max(work.bottom() - r.bottom()) - margin;
             // 外部矩形可能占满整屏。两侧都放不下胶囊时允许覆盖，岛上来源仍须避让。
-            if self.attached || room >= 34. {
+            if self.attached || room >= Self::COMPACT_HEIGHT {
                 h = h.min(room);
             }
         }
         Size::new(w.max(1.), h.max(1.))
     }
 
-    pub fn place(&self, viewport: Viewport, size: Size) -> Rect {
+    fn work_area_card(&self, viewport: Viewport, anchor: Rect, size: Size) -> Rect {
+        let work = viewport.work;
+        let point = self.work_pivot(work).expect("工作区定位点");
+        let (_, pivot) = self.work_area.expect("工作区定位点");
+        let below = work.bottom() - 8. - (anchor.bottom() + Self::CARD_GAP);
+        let above = (anchor.y - Self::CARD_GAP) - (work.y + 8.);
+        let y = if below >= above {
+            anchor.bottom() + Self::CARD_GAP
+        } else {
+            anchor.y - Self::CARD_GAP - size.height
+        };
+        Rect::new(point.x - size.width * pivot.x, y, size.width, size.height)
+    }
+
+    pub fn place(&self, viewport: Viewport, size: Size, gap: f32) -> Rect {
         let work = viewport.work;
         let r = self.origin;
         if let Some((_, pivot)) = self.work_area {
@@ -84,10 +127,13 @@ impl Pin {
         let center = r.midpoint();
         if self.side {
             let left = center.x < work.midpoint().x;
-            return viewport.side_rect(r, center.y, size, left, false);
+            return if gap >= 8. {
+                viewport.floating_side_rect(r, center.y, size, left)
+            } else {
+                viewport.side_rect(r, center.y, size, left)
+            };
         }
         // 旧版先为 XL 预留空间；自由根始终向更宽裕的一侧生长，异步换尺寸不翻面。
-        let gap = self.gap();
         let below = work.bottom() - r.bottom();
         let above = below < r.y - work.y
             && (self.root.is_some()
@@ -299,6 +345,10 @@ impl<M: TextMeasurer> Stage<M> {
             return false;
         };
         child.set_reduced_motion(self.reduced, now);
+        if child.material != self.material {
+            child.material = self.material;
+            child.dirty = true;
+        }
         if let Some(mut snapshot) = active.pending.take() {
             self.apply_transient(child, &mut snapshot, origin, now);
         } else if moved {
@@ -404,55 +454,100 @@ impl<M: TextMeasurer> Stage<M> {
         let compact = (!pin.direct).then(|| self.layout(&owner, form, None));
         let pin = self.pin.as_ref().expect("临时岛已锁定锚点");
         let start = match &compact {
-            Some(c) => pin.place(self.viewport, Size::new(c.size.width + 8., 34.)),
+            Some(c) => pin.place(self.viewport, Size::new(c.size.width + 8., 34.), pin.gap()),
             None if pin.attached => pin.origin,
-            None => pin.place(self.viewport, Size::new(34., 34.)),
+            None => pin.place(self.viewport, Size::new(34., 34.), pin.gap()),
         };
-        let (id, form, layout, rect, radius) =
-            if let Some(Owner::Activity(id)) = &self.arbiter.decision().expanded {
-                let tier = self
-                    .arbiter
-                    .activity(id)
-                    .expect("临时岛有对应的快照")
-                    .views
-                    .expanded
-                    .size;
-                let form = Form::Expanded(tier);
-                let card = self.layout(&owner, form, None);
-                let rect = self
-                    .pin
-                    .as_ref()
-                    .expect("临时岛已锁定锚点")
-                    .place(self.viewport, card.size);
-                let radius = card.radius;
-                (BlobId::Expanded(Anchor::Dock), form, card, rect, radius)
-            } else {
-                (
-                    BlobId::Anchor(Anchor::Dock),
+        let mut targets = Vec::new();
+        if let Some(layout) = compact {
+            let center = Point::new(offset.x * start.width, offset.y * start.height);
+            targets.push(Target {
+                taskbar_slot: None,
+                id: BlobId::Anchor(Anchor::Dock),
+                radius: start.height * 0.5,
+                rect: start,
+                origin: Some(start),
+                segments: vec![SegmentPlan {
                     form,
-                    compact.expect("直达临时岛不经过胶囊"),
-                    start,
-                    start.height * 0.5,
-                )
+                    accent: self.accent(&owner),
+                    owner: owner.clone(),
+                    rect: Rect::around(center, layout.size),
+                    layout,
+                }],
+                anchor: false,
+                floating: false,
+                z: (0, 0),
+                stroke: None,
+            });
+        }
+        if let Some(Owner::Activity(id)) = &self.arbiter.decision().expanded {
+            let tier = self
+                .arbiter
+                .activity(id)
+                .expect("临时岛有对应的快照")
+                .views
+                .expanded
+                .size;
+            let form = Form::Expanded(tier);
+            let card = self.layout(&owner, form, None);
+            let pin = self.pin.as_ref().expect("临时岛已锁定锚点");
+            let rect = if pin.direct {
+                pin.place(self.viewport, card.size, Pin::CARD_GAP)
+            } else if pin.work_area.is_some() {
+                pin.work_area_card(self.viewport, start, card.size)
+            } else if pin.side {
+                let left = start.midpoint().x < self.viewport.work.midpoint().x;
+                self.viewport
+                    .floating_side_rect(start, start.midpoint().y, card.size, left)
+            } else {
+                // 临时岛展开卡与保留的胶囊锚点保持 8 DIP 净距，向锚点背离指针的一侧生长。
+                let work = self.viewport.work;
+                let x = start.midpoint().x - card.size.width * 0.5;
+                let above = start.midpoint().y <= pin.origin.midpoint().y;
+                let fits_above = start.y - Pin::CARD_GAP - card.size.height >= work.y + 8.;
+                let fits_below =
+                    start.bottom() + Pin::CARD_GAP + card.size.height <= work.bottom() - 8.;
+                let place_above = || {
+                    self.viewport
+                        .fit_rect(x, start.y - Pin::CARD_GAP - card.size.height, card.size)
+                };
+                let place_below = || {
+                    self.viewport
+                        .fit_rect(x, start.bottom() + Pin::CARD_GAP, card.size)
+                };
+                if above {
+                    if fits_above || !fits_below {
+                        place_above()
+                    } else {
+                        place_below()
+                    }
+                } else if fits_below || !fits_above {
+                    place_below()
+                } else {
+                    place_above()
+                }
             };
-        let center = Point::new(offset.x * rect.width, offset.y * rect.height);
-        vec![Target {
-            taskbar_slot: None,
-            id,
-            radius,
-            rect,
-            origin: Some(start),
-            segments: vec![SegmentPlan {
-                form,
-                accent: self.accent(&owner),
-                owner,
-                rect: Rect::around(center, layout.size),
-                layout,
-            }],
-            absorbed: false,
-            anchor: false,
-            z: (u8::from(!id.dock()), 0),
-            stroke: None,
-        }]
+            let center = Point::new(offset.x * rect.width, offset.y * rect.height);
+            let radius = card.radius;
+            targets.push(Target {
+                taskbar_slot: None,
+                id: BlobId::Expanded(Anchor::Dock),
+                radius,
+                rect,
+                origin: Some(start),
+                segments: vec![SegmentPlan {
+                    form,
+                    accent: self.accent(&owner),
+                    owner,
+                    rect: Rect::around(center, card.size),
+                    layout: card,
+                }],
+                anchor: false,
+                floating: true,
+                z: (1, 0),
+                stroke: None,
+            });
+        }
+        targets
     }
 }

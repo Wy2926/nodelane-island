@@ -12,7 +12,7 @@ use island_core::{
     arbiter::PluginPolicy,
     hotkey::Bindings,
     prefs::{PluginIcon, SettingValue, SettingsSchema},
-    stage::{HidePolicy, ReducedMotionPolicy},
+    stage::{HidePolicy, ReducedMotionPolicy, VisualMaterial},
 };
 use mlua::{IntoLua, Lua, Table, Value};
 use std::{
@@ -94,6 +94,7 @@ pub struct Discovery {
     pub scale: IslandScale,
     pub minimal_threshold: MinimalThreshold,
     pub reduced_motion: ReducedMotionPolicy,
+    pub material: VisualMaterial,
     pub hide_policy: HidePolicy,
     pub(crate) notification_sources: Option<crate::notifications::Grants>,
     pub(crate) notification_error_line: Option<usize>,
@@ -306,6 +307,7 @@ pub(crate) fn discover_watching(
         scale: config.scale,
         minimal_threshold: config.minimal_threshold,
         reduced_motion: config.reduced_motion,
+        material: config.material,
         hotkey: config
             .hotkey()
             .map_err(|error| DiscoveryError::at(&path, error)),

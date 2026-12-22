@@ -64,7 +64,7 @@ fn capsule_background_fills_the_whole_visible_body_and_scrolls_only_while_shown(
 }
 
 #[test]
-fn a_single_unit_anchor_still_absorbs_when_only_its_background_remains() {
+fn a_single_unit_anchor_keeps_its_background_when_expanded() {
     let mut h = Host::new(false);
     let mut a = snapshot("sky", 1);
     a.views.compact_leading = Some(View::text("x", TextStyle::Label).key("value"));
@@ -75,7 +75,8 @@ fn a_single_unit_anchor_still_absorbs_when_only_its_background_remains() {
     assert!(h.stage.has_background(&DOCK));
     h.click(h.center(Anchor::Dock));
     h.ticks(180);
-    assert_eq!(h.stage.frame().blobs.len(), 1);
+    assert_eq!(h.stage.frame().blobs.len(), 2);
+    assert!(h.stage.has_background(&DOCK));
     assert!(!h.stage.has_background(&CARD));
     h.input(Input::OutsideDown);
     h.ticks(180);

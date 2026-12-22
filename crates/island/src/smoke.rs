@@ -104,7 +104,7 @@ enum Step {
     HoverSlide,
     AllResidents,
     HideDemand,
-    Migration,
+    Opening,
     Expanded,
     Reduced,
     ResumeMotion,
@@ -118,7 +118,7 @@ enum Step {
     Digits,
     Reset,
     Solo,
-    Absorbed,
+    SoloExpanded,
     Wheel,
     DragBridge,
     Drag,
@@ -155,7 +155,7 @@ pub(crate) struct Probe {
     options: Smoke,
     step: Step,
     timeout: Duration,
-    migration_samples: usize,
+    detached_samples: usize,
     frames: Vec<(&'static str, Pixels)>,
     idle: Option<(Duration, u64, u64, Duration)>,
 }
@@ -165,7 +165,7 @@ impl Probe {
             options,
             step: Step::Compact,
             timeout: Duration::from_secs(30),
-            migration_samples: 0,
+            detached_samples: 0,
             frames: Vec::new(),
             idle: None,
         }
@@ -215,9 +215,9 @@ impl DesktopProbe for Probe {
         let active = |name: &str| {
             s.expanded().is_some_and(|b|matches!(&b.owner,Some(Owner::Activity(id)|Owner::Alert(id)) if id.id.as_ref()==name))
         };
-        if matches!(self.step, Migration | Expanded) && active("music") {
-            check_departing_ink(&s)?;
-            self.migration_samples += 1;
+        if matches!(self.step, Opening | Expanded) && active("music") {
+            check_anchor_stability(&s)?;
+            self.detached_samples += 1;
         }
         let next = match self.step {
             Compact
@@ -259,38 +259,44 @@ impl DesktopProbe for Probe {
             }
             HideDemand if settled && s.stage().segments(&s.dock()?.id).count() == 3 => {
                 s.click(s.center("music")?)?;
-                Migration
+                Opening
             }
-            Migration if s.expanded().is_some_and(|b| b.contour.blob.height > 40.) => {
+            Opening if s.expanded().is_some_and(|b| b.contour.blob.height > 40.) => {
                 let mut images = 0;
                 s.stage()
                     .draw_commands(|c| images += usize::from(matches!(c.paint, Paint::Image(..))));
-                if images != 1 {
-                    return Err(Error::Check("duplicate migrating image"));
+                if images == 0 || images > 2 {
+                    return Err(Error::Check("detached anchor and card each keep one image"));
                 }
-                self.capture("Migration", &s)?;
+                self.capture("Opening", &s)?;
                 Expanded
             }
             Expanded if settled && active("music") => {
                 let p = self.save("Expanded-M", &s)?;
                 let a = s.dock()?.contour;
                 let b = s.expanded().expect("expanded music").contour;
-                let bridge = Point::new(b.center.x, (a.rect().bottom() + b.rect().y) * 0.5);
-                if b.center.x != s.center("music")?.x
+                let gap = Point::new(
+                    (a.center.x + b.center.x) * 0.5,
+                    (a.rect().bottom() + b.rect().y) * 0.5,
+                );
+                let coupled = s
+                    .stage()
+                    .frame()
+                    .clusters
+                    .iter()
+                    .any(|c| !c.couplings().is_empty());
+                if (b.rect().y - a.rect().bottom() - 8.).abs() > 0.05
+                    || (b.center.x - a.center.x).abs() > 0.05
                     || s.stage().segments(&s.dock()?.id).count() != 3
-                    || a.sdf(bridge) <= 0.
-                    || b.sdf(bridge) <= 0.
-                    || pixel_at(&p, s.scale(), bridge)[3] < 245
+                    || coupled
+                    || pixel_at(&p, s.scale(), gap)[3] >= 245
                 {
                     return Err(Error::Check(
-                        "attached expansion liquid bridge or anchor missing",
+                        "detached expansion must keep the anchor separate with an 8 DIP gap",
                     ));
                 }
                 check_ink(&s, &p, &["image", "text", "symbol", "canvas", "button"])?;
-                println!(
-                    "migration_samples={} sibling_overlaps=0",
-                    self.migration_samples
-                );
+                println!("detached_samples={} card_overlaps=0", self.detached_samples);
                 self.record("Expanded-M", p);
                 s.reduced_motion(true)?;
                 Reduced
@@ -315,23 +321,18 @@ impl DesktopProbe for Probe {
                 s.reduced_motion(false)?;
                 ResumeMotion
             }
-            ResumeMotion
-                if settled
-                    && s.stage()
-                        .frame()
-                        .clusters
-                        .iter()
-                        .any(|c| !c.couplings().is_empty()) =>
-            {
+            ResumeMotion if settled && active("music") => {
                 s.button("next")?;
                 Fade
             }
             Fade => {
-                // 换曲时封面交叉淡化，标题只能有一层清晰墨迹。
+                // 换曲时展开卡标题交叉淡化，卡片仍只有一层清晰墨迹。
                 let mut titles = 0;
                 let mut changing = false;
                 s.stage().draw_commands(|c| {
-                    if matches!(c.node,NodeId::Stable(Identity::Key(k)) if &*k.0=="title") {
+                    if matches!(c.node,NodeId::Stable(Identity::Key(k)) if &*k.0=="title")
+                        && matches!(c.blob, BlobId::Expanded(_))
+                    {
                         titles += 1;
                         changing = c.blur == 0. && (0.73..0.98).contains(&c.opacity);
                     }
@@ -437,19 +438,18 @@ impl DesktopProbe for Probe {
                 && s.stage().arbiter().decision().dock.len() == 1 =>
             {
                 s.click(s.dock()?.contour.center)?;
-                Absorbed
+                SoloExpanded
             }
-            Absorbed if settled && active("timer") => {
-                if s.blob(BlobId::Anchor(Anchor::Dock)).is_some()
-                    || (s.expanded().expect("timer Expanded").contour.rect().y
-                        - s.viewport().work.y
-                        - 8.)
-                        .abs()
-                        > 0.05
-                {
-                    return Err(Error::Check("sole timer anchor was not absorbed"));
+            SoloExpanded if settled && active("timer") => {
+                let anchor = s
+                    .blob(BlobId::Anchor(Anchor::Dock))
+                    .ok_or(Error::Check("sole timer anchor was not kept"))?
+                    .contour;
+                let card = s.expanded().expect("timer Expanded").contour;
+                if (card.rect().y - anchor.rect().bottom() - 8.).abs() > 0.05 {
+                    return Err(Error::Check("sole timer kept detached anchor gap"));
                 }
-                self.capture("Timer-Absorbed", &s)?;
+                self.capture("Timer-Solo", &s)?;
                 s.button("all")?;
                 Wheel
             }
@@ -822,34 +822,15 @@ fn pixel_at(p: &Pixels, scale: f32, point: Point) -> [u8; 4] {
     p.bgra[i..i + 4].try_into().expect("BGRA pixel")
 }
 
-fn check_departing_ink(s: &DemoFrame<'_>) -> Result<(), Error> {
+fn check_anchor_stability(s: &DemoFrame<'_>) -> Result<(), Error> {
     let dock = s.dock()?;
     if s.stage()
         .segments(&dock.id)
         .any(|slot| slot.surface_alpha > 0.)
     {
-        return Err(Error::Check("passive hover during Segment migration"));
+        return Err(Error::Check("passive hover during detached expansion"));
     }
-    let mut collision = false;
-    s.stage().draw_commands(|departing| {
-        if departing.migrating && matches!(departing.blob, BlobId::Expanded(Anchor::Dock)) {
-            let a = departing.rect;
-            s.stage().draw_commands(|resident| {
-                let b = resident.rect;
-                collision |= resident.blob == &dock.id
-                    && resident.owner != departing.owner
-                    && a.x < b.right()
-                    && a.right() > b.x
-                    && a.y < b.bottom()
-                    && a.bottom() > b.y;
-            });
-        }
-    });
-    if collision {
-        Err(Error::Check("migrating ink crossed a resident Segment"))
-    } else {
-        Ok(())
-    }
+    Ok(())
 }
 
 fn check_ink(s: &DemoFrame<'_>, p: &Pixels, kinds: &[&str]) -> Result<(), Error> {

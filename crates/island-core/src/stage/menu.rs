@@ -267,15 +267,13 @@ impl<M: TextMeasurer> Stage<M> {
                 });
             }
         }
-        Some(
-            if hit.blob.dock() && target.segments.is_empty() && !target.anchor {
-                Context::Idle {
-                    auto_hide: self.auto_hide_dock,
-                }
-            } else {
-                Context::Background(anchor)
-            },
-        )
+        Some(if hit.blob.dock() && target.segments.is_empty() {
+            Context::Idle {
+                auto_hide: self.auto_hide_dock,
+            }
+        } else {
+            Context::Background(anchor)
+        })
     }
 
     pub(super) fn open_menu(&mut self, mut target: Hit, origin: Point, keyboard: bool) {

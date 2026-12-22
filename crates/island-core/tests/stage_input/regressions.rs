@@ -110,8 +110,8 @@ fn dock_positions_keep_the_selected_edge_and_expand_inward() {
         } else {
             r.y - a.bottom()
         };
-        near(gap, 6.);
-        near(coupling(&h, &dock, &card).unwrap(), 20.);
+        near(gap, 8.);
+        assert_eq!(coupling(&h, &dock, &card), None);
         assert!(h.stage.frame().hit(r.midpoint()).is_some());
         h.input(Input::OutsideDown);
         h.ticks(180);
@@ -166,10 +166,11 @@ fn hidden_dock_reveals_and_absorbs_at_the_new_bottom_edge() {
     h.ticks(180);
     let card = BlobId::Expanded(Anchor::Dock);
     let r = h.blob(&card).contour.rect();
-    near(r.bottom(), work.bottom() - 8.);
+    let anchor = h.blob(&BlobId::Anchor(Anchor::Dock)).contour.rect();
+    near(r.bottom(), anchor.y - 8.);
     near(r.right(), work.right() - 8.);
     assert_eq!(element(&h, &id("a")).0, card);
-    assert_eq!(h.stage.frame().blobs.len(), 1);
+    assert_eq!(h.stage.frame().blobs.len(), 2);
 }
 
 #[test]
@@ -234,12 +235,14 @@ fn element(h: &Host, owner: &ActivityId) -> (BlobId, Rect) {
             elements.push((*c.blob, c.rect));
         }
     });
-    assert_eq!(
-        elements.len(),
-        1,
-        "visible migration instances for {owner:?}"
-    );
-    elements.pop().unwrap()
+    assert!(!elements.is_empty(), "no visible instance for {owner:?}");
+    // 分离展开时同一 Key 同时保留在锚点与卡片内；优先返回展开卡上的实例。
+    elements
+        .iter()
+        .find(|(blob, _)| matches!(blob, BlobId::Expanded(_)))
+        .or_else(|| elements.first())
+        .copied()
+        .unwrap()
 }
 
 fn enable_prominent(h: &mut Host) {
@@ -837,7 +840,7 @@ fn compact_waits_twenty_ms_for_idle_and_a_new_activity_cancels_that_shrink() {
 }
 
 #[test]
-fn expansion_collapses_only_the_selected_slot_and_keeps_its_sibling_live() {
+fn expansion_keeps_anchor_slots_and_closes_from_the_anchor() {
     for (selected, sibling) in [("main", "second"), ("second", "main")] {
         let mut h = Host::new(false);
         h.upsert(keyed_snapshot("main", 2));
@@ -845,13 +848,29 @@ fn expansion_collapses_only_the_selected_slot_and_keeps_its_sibling_live() {
         h.ticks(180);
         let anchor = BlobId::Anchor(Anchor::Dock);
         let panel = BlobId::Expanded(Anchor::Dock);
+        let before: Vec<_> = h
+            .stage
+            .segments(&BlobId::Anchor(Anchor::Dock))
+            .map(|s| (s.owner.clone(), s.rect))
+            .collect();
         let selected_slot = h.segment(selected).rect;
         let sibling_slot = h.segment(sibling).rect;
         h.click(selected_slot.midpoint());
-        assert_eq!(h.blob(&panel).contour.rect(), selected_slot);
+        h.ticks(180);
+        let card = h.blob(&panel).contour.rect();
+        let anchor_rect = h.blob(&anchor).contour.rect();
+        near(card.y, anchor_rect.bottom() + 8.);
+        assert_eq!(coupling(&h, &anchor, &panel), None);
+        // 分离展开不吸收任何单元：锚点分段宽度与坐标完整保留。
+        let after: Vec<_> = h
+            .stage
+            .segments(&BlobId::Anchor(Anchor::Dock))
+            .map(|s| (s.owner.clone(), s.rect))
+            .collect();
+        assert_eq!(after, before);
+        assert_eq!(element(&h, &id(selected)).0, panel);
         for _ in 0..200 {
             h.tick();
-            element(&h, &id(selected));
             assert_eq!(element(&h, &id(sibling)).0, anchor);
         }
         let dock = h.blob(&anchor);
@@ -860,12 +879,8 @@ fn expansion_collapses_only_the_selected_slot_and_keeps_its_sibling_live() {
             (dock.contour.blob.height, dock.contour.blob.radius),
             (34., 17.)
         );
-        let collapsed = h.segment(selected).rect;
-        near(collapsed.width, 0.);
+        near(h.segment(selected).rect.width, selected_slot.width);
         near(h.segment(sibling).rect.width, sibling_slot.width);
-        near(h.blob(&panel).contour.center.x, collapsed.midpoint().x);
-        near(contour_gap(dock.contour, h.blob(&panel).contour), 6.);
-        assert_eq!(coupling(&h, &panel, &anchor), Some(20.));
         let mut updated = keyed_snapshot(sibling, 1);
         updated.views.compact_leading = Some(View::text("b", TextStyle::Label).key("element"));
         h.upsert(updated);
@@ -880,7 +895,16 @@ fn expansion_collapses_only_the_selected_slot_and_keeps_its_sibling_live() {
         h.click(closed);
         h.ticks(180);
         assert!(h.stage.arbiter().decision().expanded.is_none());
-        near(h.segment(selected).rect.width, selected_slot.width);
+        // 点击锚点收起后所有单元仍在原槽位集合内（再次点击会调整 Dock 顺序）。
+        let mut after_close: Vec<_> = h
+            .stage
+            .segments(&BlobId::Anchor(Anchor::Dock))
+            .map(|s| s.rect)
+            .collect();
+        let mut before_rects: Vec<_> = before.iter().map(|(_, rect)| *rect).collect();
+        after_close.sort_by(|a, b| a.x.total_cmp(&b.x));
+        before_rects.sort_by(|a, b| a.x.total_cmp(&b.x));
+        assert_eq!(after_close, before_rects);
     }
 }
 
@@ -900,23 +924,25 @@ fn switching_segments_preserves_ink_across_shared_and_distinct_anchors() {
         assert_eq!(element(&h, &id("main")).0, old);
         let before = h.blob(&old).contour.rect();
         let second_slot = h.segment("second").rect;
+        let main_slot = h.segment("main").rect;
         let panel = BlobId::Expanded(h.anchor("second"));
-        let main_pos = element(&h, &id("main")).1.midpoint();
-        let second_pos = element(&h, &id("second")).1.midpoint();
         h.click(second_slot.midpoint());
         assert_eq!(
             h.stage.arbiter().decision().expanded,
             Some(Owner::Activity(id("second")))
         );
         if detached {
-            assert_eq!(h.blob(&panel).contour.rect(), second_slot);
-            assert!(!h.blob(&old).interactive);
+            h.ticks(180);
+            let anchor_rect = h.blob(&BlobId::Anchor(h.anchor("second"))).contour.rect();
+            near(h.blob(&panel).contour.rect().y, anchor_rect.bottom() + 8.);
+            assert!(!h.stage.frame().blobs.iter().any(|b| b.id == old));
         } else {
             assert_eq!(old, panel);
             assert_eq!(h.blob(&panel).contour.rect(), before);
         }
-        assert!(element(&h, &id("main")).1.midpoint().distance(main_pos) < 0.01);
-        assert!(element(&h, &id("second")).1.midpoint().distance(second_pos) < 0.01);
+        // 锚点分段在切换 owner 时保持原坐标，不因吸收/回收而移动。
+        assert_eq!(h.segment("main").rect, main_slot);
+        assert_eq!(h.segment("second").rect, second_slot);
         for _ in 0..200 {
             h.tick();
             element(&h, &id("main"));
@@ -925,11 +951,8 @@ fn switching_segments_preserves_ink_across_shared_and_distinct_anchors() {
         if detached {
             assert!(h.stage.frame().blobs.iter().all(|b| b.id != old));
         } else {
-            near(
-                h.blob(&panel).contour.center.x,
-                h.segment_center("second").x,
-            );
-            assert!(h.blob(&panel).contour.center.x > before.midpoint().x);
+            // 锚点保持紧凑不变，切换单元时展开卡沿用同一矩形。
+            assert_eq!(h.blob(&panel).contour.rect(), before);
         }
         assert_eq!(element(&h, &id("main")).0, BlobId::Anchor(Anchor::Dock));
         assert_eq!(element(&h, &id("second")).0, panel);
@@ -949,12 +972,13 @@ fn dock_alerts_keep_a_short_resident_in_full_compact_and_prominent_does_not_rest
         if channel == "urgent" {
             h.click(compact.midpoint());
             h.ticks(180);
+            // 分离展开：提醒出现时紧凑锚点仍保留。
             assert!(
                 h.stage
                     .frame()
                     .blobs
                     .iter()
-                    .all(|b| b.id != BlobId::Anchor(Anchor::Dock))
+                    .any(|b| b.id == BlobId::Anchor(Anchor::Dock))
             );
         }
         h.input(alert("incoming", channel));
@@ -976,7 +1000,15 @@ fn dock_alerts_keep_a_short_resident_in_full_compact_and_prominent_does_not_rest
                 anchor.contour,
                 h.blob(&BlobId::Expanded(Anchor::Dock)).contour,
             ),
-            6.,
+            8.,
+        );
+        assert_eq!(
+            coupling(
+                &h,
+                &BlobId::Anchor(Anchor::Dock),
+                &BlobId::Expanded(Anchor::Dock)
+            ),
+            None
         );
         // 岛外连点、输入窗收到落在轮廓外的按下，以及先到的失焦消息都不能提前结束提醒。
         h.click(viewport().work.midpoint());
@@ -1231,7 +1263,8 @@ fn on_demand_wheel_over_a_shrunken_anchor_releases_its_expansion_but_not_over_ex
         let initial = dock_rect(&h);
         h.click(h.segment_center("a"));
         h.ticks(180);
-        assert!(dock_rect(&h).width < initial.width);
+        // 分离展开：展开卡不改变锚点宽度。
+        near(dock_rect(&h).width, initial.width);
         let expanded = h.blob(&BlobId::Expanded(Anchor::Dock)).contour.center;
         h.input(Input::Wheel {
             point: expanded,
@@ -1468,7 +1501,7 @@ fn on_demand_navigation_respects_hidden_off_and_existing_targets() {
 }
 
 #[test]
-fn on_demand_keyboard_follows_the_visible_segment_and_an_absorbed_anchor_does_not_scroll() {
+fn on_demand_keyboard_keeps_the_anchor_visible_and_interactive() {
     use island_core::stage::NavigationKey;
 
     let mut h = two_on_demand(false);
@@ -1482,12 +1515,16 @@ fn on_demand_keyboard_follows_the_visible_segment_and_an_absorbed_anchor_does_no
     wheel(&mut h);
     h.input(Input::Key(NavigationKey::Space));
     h.ticks(180);
+    let anchor = BlobId::Anchor(Anchor::Dock);
     let expanded = BlobId::Expanded(Anchor::Dock);
     assert_eq!(h.stage.focus_ring().unwrap().outline_of, Some(expanded));
     let at = viewport().dock();
-    assert_eq!(h.stage.hit_test(at).unwrap().blob, expanded);
+    // 锚点保留 Compact 内容，展开卡独立在下方。
+    assert_eq!(h.stage.hit_test(at).unwrap().blob, anchor);
+    // 滚轮落在展开卡内部不释放展开；滚轮落在锚点上才参与轮换。
+    let card = h.blob(&expanded).contour.center;
     h.input(Input::Wheel {
-        point: at,
+        point: card,
         delta: 120,
     });
     assert_eq!(
@@ -1502,10 +1539,10 @@ fn on_demand_keyboard_follows_the_visible_segment_and_an_absorbed_anchor_does_no
 }
 
 #[test]
-fn on_demand_remains_expanded_while_pointer_is_in_expanded_with_or_without_an_absorbed_anchor() {
-    for (reduced, all_ink_migrates) in [(false, false), (false, true), (true, true)] {
+fn on_demand_remains_expanded_while_pointer_is_in_the_detached_card() {
+    for (reduced, keyed) in [(false, false), (false, true), (true, true)] {
         let mut h = Host::new(reduced);
-        let mut a = if all_ink_migrates {
+        let mut a = if keyed {
             keyed_snapshot("manual", 1)
         } else {
             snapshot("manual", 1)
@@ -1517,17 +1554,16 @@ fn on_demand_remains_expanded_while_pointer_is_in_expanded_with_or_without_an_ab
         h.ticks(180);
         h.click(h.center(Anchor::Dock));
         h.ticks(180);
-        assert_eq!(
+        assert!(
             h.stage
                 .frame()
                 .blobs
                 .iter()
-                .all(|b| b.id != BlobId::Anchor(Anchor::Dock)),
-            all_ink_migrates && !reduced
+                .any(|b| b.id == BlobId::Anchor(Anchor::Dock))
         );
         let center = h.blob(&BlobId::Expanded(Anchor::Dock)).contour.center;
         h.input(Input::Move(center));
-        // 开始再暂停，指针仍在展开体内，即使锚点已被吸收也不能中断操作。
+        // 开始再暂停，指针仍在展开卡内；锚点保留紧凑布局也不能中断操作。
         a.active = true;
         h.upsert(a.clone());
         a.active = false;
@@ -2075,60 +2111,81 @@ fn leave_resumes_banner_stay_and_starts_exact_user_collapse_only_once() {
 }
 
 #[test]
-fn a_shrinking_anchor_preserves_the_click_until_two_dip_of_pointer_motion() {
-    for switch in [false, true] {
-        let mut h = Host::new(false);
-        let mut first = snapshot("first", 2);
-        let tile = View::canvas(128., 18., vec![]).key("tile");
-        first.views.compact_leading = Some(tile.clone());
-        first.views.expanded.center = Some(tile);
-        if switch {
-            first.channel = "manual".into();
-            h.input(Input::Configure("test".into(), manual_policy()));
+fn detached_card_ignores_input_below_the_opacity_threshold() {
+    let mut h = Host::new(false);
+    h.upsert(snapshot("first", 2));
+    h.upsert(snapshot("second", 1));
+    h.ticks(180);
+    h.click(h.segment_center("first"));
+    let card_id = BlobId::Expanded(Anchor::Dock);
+    let mut saw_faded = false;
+    for _ in 0..60 {
+        h.tick();
+        let Some(card) = h
+            .stage
+            .frame()
+            .blobs
+            .iter()
+            .find(|b| b.id == card_id)
+            .cloned()
+        else {
+            continue;
+        };
+        if card.opacity < 0.65 {
+            saw_faded = true;
+            assert!(
+                h.stage.hit_test(card.contour.center).is_none(),
+                "card opacity {} must not accept input",
+                card.opacity
+            );
+            assert!(h.stage.hit_test(h.center(Anchor::Dock)).is_some());
+        } else {
+            assert!(h.stage.hit_test(card.contour.center).is_some());
+            assert!(saw_faded);
+            return;
         }
-        let mut second = snapshot("second", 1);
-        second.views.compact_leading = Some(View::progress(0.5, None));
-        h.upsert(first);
-        h.upsert(second);
-        h.ticks(180);
-        if switch {
-            wheel(&mut h);
-            h.ticks(180);
-            h.click(h.segment_center("second"));
-            h.ticks(180);
-        }
-        let slot = h.segment("first").rect;
-        let click = Point::new(slot.x + 8., slot.midpoint().y);
-        h.click(click);
-        h.ticks(180);
-        near(h.segment("first").rect.width, 0.);
-        for blob in &h.stage.frame().blobs {
-            assert!(!blob.contour.rect().outset(12.).contains(click.x, click.y));
-        }
-        let near_click = Point::new(click.x - 1.99, click.y);
-        let moved = Point::new(click.x - 2., click.y);
-        assert!(h.stage.keeps_user_expansion(near_click));
-        assert!(!h.stage.keeps_user_expansion(moved));
-        // If the leave sample was unavailable, the final sample can still confirm the click.
-        h.input(Input::Leave);
-        h.now = h.stage.collapse_deadline().unwrap();
-        h.stage.sample_pointer(Some(near_click), h.now);
-        assert_eq!(h.stage.collapse_deadline(), None);
-        // A stationary reader also keeps the Dock's on-demand Segment past its 3 s return.
-        assert_eq!(h.ticks(450), 0);
-        assert_eq!(
-            h.stage.arbiter().decision().expanded,
-            Some(Owner::Activity(id("first")))
-        );
-        h.input(Input::Move(moved));
-        assert!(!h.stage.keeps_user_expansion(click));
-        let due = h.now + Duration::from_millis(450);
-        assert_eq!(h.stage.collapse_deadline(), Some(due));
-        h.stage.expire(due - Duration::from_millis(1));
-        assert!(h.stage.arbiter().decision().expanded.is_some());
-        h.stage.expire(due);
-        assert!(h.stage.arbiter().decision().expanded.is_none());
     }
+    panic!("card never crossed the 0.65 opacity threshold");
+}
+
+#[test]
+fn detached_card_corridor_and_twelve_dip_margin_keep_expansion_open() {
+    let mut h = Host::new(false);
+    h.upsert(snapshot("first", 2));
+    h.upsert(snapshot("second", 1));
+    h.ticks(180);
+    let slot = h.segment("first").rect;
+    let click = Point::new(slot.x + 8., slot.midpoint().y);
+    h.click(click);
+    h.ticks(180);
+    // 锚点完整保留；展开卡与锚点间为 8 DIP 透明走廊。
+    assert_eq!(h.segment("first").rect, slot);
+    let card = h.blob(&BlobId::Expanded(Anchor::Dock)).contour.rect();
+    let anchor = h.blob(&BlobId::Anchor(Anchor::Dock)).contour.rect();
+    near(card.y, anchor.bottom() + 8.);
+    assert!(h.stage.keeps_user_expansion(card.midpoint()));
+    let corridor = Point::new(anchor.midpoint().x, anchor.bottom() + 4.);
+    assert!(h.stage.keeps_user_expansion(corridor));
+    assert!(
+        h.stage
+            .keeps_user_expansion(Point::new(card.x - 11.99, card.midpoint().y))
+    );
+    assert!(
+        !h.stage
+            .keeps_user_expansion(Point::new(card.x - 12.01, card.midpoint().y))
+    );
+    // 卡片退场前持续保留指针离开后的收起延迟，卡片内命中有效。
+    h.input(Input::Move(card.midpoint()));
+    assert_eq!(h.stage.collapse_deadline(), None);
+    h.stage.sample_pointer(Some(card.midpoint()), h.now);
+    assert_eq!(h.stage.collapse_deadline(), None);
+    h.input(Input::Move(Point::new(card.x - 12.01, card.midpoint().y)));
+    let due = h.now + Duration::from_millis(450);
+    assert_eq!(h.stage.collapse_deadline(), Some(due));
+    h.stage.expire(due - Duration::from_millis(1));
+    assert!(h.stage.arbiter().decision().expanded.is_some());
+    h.stage.expire(due);
+    assert!(h.stage.arbiter().decision().expanded.is_none());
 }
 
 #[test]
@@ -2296,7 +2353,7 @@ fn moving_between_expanded_buttons_keeps_only_the_initial_hover_delay() {
 }
 
 #[test]
-fn deep_overlap_joins_only_the_attached_or_dragged_pair_until_reduced_motion() {
+fn detached_expansion_never_couples_while_a_dragged_pair_keeps_its_overlap() {
     let mut h = Host::new(false);
     h.upsert(snapshot("first", 2));
     h.upsert(snapshot("second", 1));
@@ -2313,14 +2370,13 @@ fn deep_overlap_joins_only_the_attached_or_dragged_pair_until_reduced_motion() {
         })
     };
     h.click(h.segment_center("first"));
-    h.tick();
-    assert!(contour_gap(h.blob(&primary).contour, h.blob(&expanded).contour) <= -24.);
-    assert_eq!(link(&h, &expanded), Some(0.));
-    h.input(Input::ReducedMotion(true));
-    h.tick();
+    h.ticks(180);
+    near(
+        contour_gap(h.blob(&primary).contour, h.blob(&expanded).contour),
+        8.,
+    );
     assert_eq!(link(&h, &expanded), None);
     h.input(Input::OutsideDown);
-    h.input(Input::ReducedMotion(false));
     h.ticks(180);
     let start = h.segment_center("first");
     h.input(left_down(start));
