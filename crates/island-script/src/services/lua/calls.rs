@@ -1,4 +1,4 @@
-use super::{Services, text};
+use super::{Services, Token, text};
 use crate::{
     ServiceDeclaration,
     mailbox::wait_ms,
@@ -77,7 +77,7 @@ impl Services {
     ) -> Result<(Option<Table>, Option<&'static str>)> {
         let id = self.serial()?;
         let handle = lua.create_table()?;
-        handle.set("instance", target)?;
+        handle.set("instance", Token(target))?;
         let local = self.clone();
         handle.set(
             "close",

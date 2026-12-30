@@ -33,10 +33,13 @@ struct Watch {
     last: Option<Snapshot>,
 }
 
-impl UserData for Instance {
+// 对外只能比较同类标识。原生 ABI 的代次句柄不作为 Lua 数字公开。
+struct Token<T>(T);
+
+impl<T: PartialEq + 'static> UserData for Token<T> {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_meta_method(MetaMethod::Eq, |_, this, other: AnyUserData| {
-            Ok(other.borrow::<Self>().is_ok_and(|v| *this == *v))
+            Ok(other.borrow::<Self>().is_ok_and(|v| this.0 == v.0))
         });
     }
 }
@@ -90,7 +93,7 @@ impl Snapshot {
             plugin.set("version", p.version.as_str())?;
             plugin.set("enabled", p.enabled)?;
             plugin.set("runtime", p.runtime)?;
-            plugin.set("generation", p.generation)?;
+            plugin.set("generation", p.generation.map(Token))?;
             let declared = lua.create_table_with_capacity(p.declared.len(), 0)?;
             for d in p.declared.iter() {
                 declared.raw_push(entry(lua, d)?)?;
@@ -98,7 +101,7 @@ impl Snapshot {
             let registered = lua.create_table_with_capacity(row.registered.len(), 0)?;
             for r in &row.registered {
                 let t = entry(lua, &r.service)?;
-                t.set("instance", r.instance)?;
+                t.set("instance", Token(r.instance))?;
                 registered.raw_push(t)?;
             }
             plugin.set("declared", declared)?;
@@ -156,7 +159,7 @@ impl Services {
             "bind",
             lua.create_function(
                 move |lua, (target, lost): (AnyUserData, Option<Function>)| {
-                    let instance = *target.borrow::<Instance>()?;
+                    let instance = target.borrow::<Token<Instance>>()?.0;
                     services.bind(lua, instance, lost)
                 },
             )?,

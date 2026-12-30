@@ -85,7 +85,7 @@ fail = {type='toggle', label='Fail', default=false}
         "observer",
         r#"
         local s = require 'island.services'
-        local identity, first, last
+        local identity, first, first_generation, last
         local function report(n)
             if last == n then return end
             last = n
@@ -107,6 +107,8 @@ fail = {type='toggle', label='Fail', default=false}
                 assert(p.enabled and #p.registered == 1 and r.entry == d.entry)
                 assert(r.protocol == d.protocol and r.instance)
                 first = first or r.instance
+                first_generation = first_generation or assert(p.generation)
+                assert((first == r.instance) == (first_generation == p.generation))
                 report(first == r.instance and 12 or 13)
             elseif p.runtime == 'stopped' and p.enabled == false then
                 assert(#p.registered == 0)

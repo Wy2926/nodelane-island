@@ -1,8 +1,4 @@
-use super::{Fixture, Gate, SETUP, expect_activity, send_event};
-
-fn plugin(f: &Fixture, id: &str, body: &str) {
-    f.plugin(id, &format!("{SETUP}{body}"));
-}
+use super::{Fixture, Gate, expect_activity, plugin, send_event};
 
 #[test]
 fn nested_notifications_wake_the_next_batch_even_with_a_nonempty_queue() {

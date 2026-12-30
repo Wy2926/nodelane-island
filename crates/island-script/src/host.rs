@@ -301,6 +301,13 @@ impl PluginHost {
         self.services.scanning(!complete);
     }
 
+    pub(crate) fn launch_failed(&self, id: &str, error: &HostError) {
+        self.router
+            .diagnostics
+            .launch_error(id, Some(error.to_string().into()));
+        self.services.launch_failed(id);
+    }
+
     pub(crate) fn transition<const N: usize>(
         &mut self,
         plugin: &str,
@@ -373,8 +380,12 @@ impl PluginHost {
             Retirement::Unload
         };
         let previous = self.stop(&spec.id, UNLOAD_TIMEOUT, reason);
+        // 交接后旧代已不可恢复。即使新代在创建收件箱前失败，也应保留新声明。
+        let id = spec.id.clone();
+        self.remember(spec.clone());
         // SAFETY: reload's caller trusts the new plugin generation.
-        unsafe { self.load(spec, native_dir)? };
+        unsafe { self.load(spec, native_dir) }
+            .inspect_err(|error| self.launch_failed(&id, error))?;
         Ok(previous)
     }
 

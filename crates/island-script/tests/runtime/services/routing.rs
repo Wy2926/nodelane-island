@@ -1,8 +1,4 @@
-use super::{Fixture, SETUP, expect_activity, send_event};
-
-fn plugin(f: &Fixture, id: &str, body: &str) {
-    f.plugin(id, &format!("{SETUP}{body}"));
-}
+use super::{Fixture, expect_activity, plugin, send_event};
 
 #[test]
 fn shared_protocol_routes_binary_payloads_to_each_selected_instance() {

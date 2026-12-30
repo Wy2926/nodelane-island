@@ -674,6 +674,8 @@ impl Coordinator {
                     [self.policy(&launch.spec), Input::Reload(id.as_str().into())],
                 )
                 .expect("running generation belongs to the coordinator");
+            // 此处才确认交接。后续安装记录复核或创建代次失败也不能归到旧版本。
+            self.host.remember(launch.spec.clone());
             self.session.finished(id);
             batch.retiring.push((old, Some(launch)));
         }
@@ -703,12 +705,8 @@ impl Coordinator {
     }
 
     fn launch_error(&self, id: &str, error: &HostError) {
-        self.host.services.launch_failed(id);
         tracing::warn!(plugin = id, %error, "updating plugin generation");
-        self.host
-            .router
-            .diagnostics
-            .launch_error(id, Some(error.to_string().into()));
+        self.host.launch_failed(id, error);
         self.host
             .out
             .control(Input::Command(crate::diagnostic_banner(

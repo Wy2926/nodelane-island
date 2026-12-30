@@ -4,15 +4,23 @@ use island_script::PluginHost;
 
 #[path = "services/failures.rs"]
 mod failures;
+#[path = "services/lifecycle.rs"]
+mod lifecycle;
 #[path = "services/notices.rs"]
 mod notices;
 #[path = "services/routing.rs"]
 mod routing;
+#[path = "services/scenarios.rs"]
+mod scenarios;
 
 const SETUP: &str = r#"
     local s = require "island.services"
     local function report(id) island.activity {id=id} end
 "#;
+
+fn plugin(f: &Fixture, id: &str, body: &str) {
+    f.plugin(id, &format!("{SETUP}{body}"));
+}
 
 #[track_caller]
 fn expect_activity(host: &PluginHost, id: &str) {
@@ -74,6 +82,8 @@ fn catalog_separates_claims_and_instances_and_rechecks_cancellation() {
             assert(not raw.registered[1].protocol and raw.registered[1].instance)
             local same = s.snapshot({identity=p.identity, protocol='example/1'}).plugins[1]
             local instance = p.registered[1].instance
+            assert(type(p.generation) == 'userdata' and same.generation == p.generation)
+            assert(p.generation ~= instance and not pcall(s.bind,p.generation))
             assert(same.registered[1].instance == instance)
             assert(#s.snapshot({id='reader', identity=p.identity}).plugins == 0)
             if old then

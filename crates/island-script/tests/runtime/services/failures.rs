@@ -1,9 +1,5 @@
-use super::{Fixture, Gate, SETUP, expect_activity, next, send_event};
+use super::{Fixture, Gate, expect_activity, next, plugin, send_event};
 use island_core::activity::HostCommand;
-
-fn plugin(f: &Fixture, id: &str, body: &str) {
-    f.plugin(id, &format!("{SETUP}{body}"));
-}
 
 #[test]
 fn queued_timeouts_and_cancellation_release_bounded_capacity_without_side_effects() {

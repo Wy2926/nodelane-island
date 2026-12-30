@@ -10,6 +10,9 @@
 ---@class IslandRegisteredService: IslandServiceEntry
 ---@field instance IslandServiceInstance
 
+---@class IslandServiceGeneration
+---只用于比较同一宿主会话内的插件代次。不能作为原生句柄或服务实例使用。
+
 ---@class IslandServicePlugin
 ---@field id string
 ---@field identity string # ID 和来源组成的稳定身份。
@@ -17,7 +20,7 @@
 ---@field version string
 ---@field enabled boolean # 配置值，实际运行状态看 runtime。
 ---@field runtime 'stopped'|'safe_mode'|'failed'|'starting'|'running'
----@field generation? integer
+---@field generation? IslandServiceGeneration
 ---@field declared IslandServiceEntry[]
 ---@field registered IslandRegisteredService[]
 
