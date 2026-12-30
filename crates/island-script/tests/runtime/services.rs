@@ -2,6 +2,11 @@ use super::support::{Fixture, Gate, next, send_event};
 use island_core::activity::HostCommand;
 use island_script::PluginHost;
 
+#[path = "services/failures.rs"]
+mod failures;
+#[path = "services/routing.rs"]
+mod routing;
+
 const SETUP: &str = r#"
     local s = require "island.services"
     local function report(id) island.activity {id=id} end

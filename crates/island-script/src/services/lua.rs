@@ -1,5 +1,6 @@
 //! 只在当前插件的消息泵线程持有 Lua 值。入口、观察者与后续请求都使用本代不复用的序号。
-use super::{Filter, Hub, Instance, Snapshot};
+mod calls;
+use super::{Filter, Hub, Instance, Job, Snapshot, calls::RequestId};
 use crate::{PluginSpec, ServiceDeclaration, mailbox::Sender};
 use mlua::{
     AnyUserData, Error, Function, Lua, MetaMethod, Result, Table, UserData, UserDataMethods, Value,
@@ -19,16 +20,15 @@ pub(crate) struct Services {
     next: Cell<u64>,
     watches: RefCell<BTreeMap<u64, Watch>>,
     handlers: RefCell<BTreeMap<u64, Function>>,
+    links: RefCell<BTreeMap<u64, calls::Link>>,
+    pending: RefCell<BTreeMap<u64, calls::Pending>>,
+    deferred: RefCell<BTreeMap<RequestId, calls::Deferred>>,
 }
 
 struct Watch {
     filter: Filter,
     callback: Function,
     last: Option<Snapshot>,
-}
-
-pub(crate) enum Job {
-    Watch(u64),
 }
 
 impl UserData for Instance {
@@ -123,6 +123,9 @@ impl Services {
             next: Cell::new(0),
             watches: RefCell::default(),
             handlers: RefCell::default(),
+            links: RefCell::default(),
+            pending: RefCell::default(),
+            deferred: RefCell::default(),
         });
         let loader = services.clone();
         preload.set(
@@ -145,6 +148,16 @@ impl Services {
     fn module(self: &Rc<Self>, lua: &Lua) -> Result<Table> {
         let module = lua.create_table()?;
         module.set("identity", self.identity.as_str())?;
+        let services = self.clone();
+        module.set(
+            "bind",
+            lua.create_function(
+                move |lua, (target, lost): (AnyUserData, Option<Function>)| {
+                    let instance = *target.borrow::<Instance>()?;
+                    services.bind(lua, instance, lost)
+                },
+            )?,
+        )?;
         let services = self.clone();
         module.set(
             "snapshot",
@@ -269,25 +282,40 @@ impl Services {
     }
 
     pub(crate) fn pending(&self) -> Vec<Job> {
-        let dirty = self.hub.update(|r| {
-            r.peers
+        let (mut jobs, dirty) = self.hub.update(|r| {
+            let dirty = r
+                .peers
                 .get_mut(&self.generation)
-                .is_some_and(|p| std::mem::take(&mut p.dirty))
+                .is_some_and(|p| std::mem::take(&mut p.dirty));
+            (r.jobs(self.generation), dirty)
         });
         if dirty {
-            self.watches
-                .borrow()
-                .keys()
-                .copied()
-                .map(Job::Watch)
-                .collect()
-        } else {
-            Vec::new()
+            jobs.extend(self.watches.borrow().keys().copied().map(Job::Watch));
+        }
+        jobs
+    }
+
+    pub(crate) fn dispatch(self: &Rc<Self>, lua: &Lua, job: Job) -> Result<()> {
+        // Lua 可以用收到的原文抛错。日志和横幅只暴露失败位置，原生异常仍由消息泵停代。
+        let failure = match job {
+            Job::Watch(_) => "服务目录回调失败",
+            Job::Request(_) => "服务请求处理失败",
+            Job::Cancelled(_) => "服务取消回调失败",
+            Job::Done(_) => "服务答复回调失败",
+            Job::Lost(_) => "服务失效回调失败",
+        };
+        match self.run(lua, job) {
+            Err(e) if !crate::pump::native_exception(&e) => Err(Error::runtime(failure)),
+            result => result,
         }
     }
 
-    pub(crate) fn dispatch(&self, lua: &Lua, job: Job) -> Result<()> {
+    fn run(self: &Rc<Self>, lua: &Lua, job: Job) -> Result<()> {
         match job {
+            Job::Request(id) => self.request(lua, id),
+            Job::Cancelled(id) => self.cancelled(id),
+            Job::Done(id) => self.done(lua, id),
+            Job::Lost(id) => self.lost(id),
             Job::Watch(id) => {
                 let mut watches = self.watches.borrow_mut();
                 let Some(watch) = watches.get_mut(&id) else {

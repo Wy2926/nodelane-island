@@ -36,9 +36,25 @@
 
 ---@class IslandServiceRegistration: IslandServiceHandle
 
+---@class IslandServiceCallOptions
+---@field timeout_ms? integer # 含排队时间，1–60000 毫秒，默认 5000。
+
+---@class IslandServiceReply
+---@field send fun(self: IslandServiceReply, payload: string): boolean, string? # 首次有效答复成功。过大可改小再发。
+
 ---@class IslandServiceRequest
+---@field peer string # 宿主填入的直接调用者 identity。
 ---@field operation string
----@field payload string
+---@field payload string # 最多 65536 字节，可含任意二进制。
+---@field remaining_ms fun(self: IslandServiceRequest): integer
+---@field defer fun(self: IslandServiceRequest, on_cancel?: fun()): IslandServiceReply # 只能在处理函数返回前调用一次。
+
+---@alias IslandServiceCallback fun(payload: string?, err: string?)
+
+---@class IslandServiceLink
+---@field instance IslandServiceInstance
+---@field call fun(self: IslandServiceLink, operation: string, payload: string, options: IslandServiceCallOptions, done: IslandServiceCallback): IslandServiceHandle?, string?
+---@field close fun(self: IslandServiceLink): boolean # 取消未分发的回调。不会撤销已经执行的操作。
 
 ---@class IslandServices
 ---@field identity string # 当前插件的来源身份。
@@ -46,7 +62,7 @@ local services = {}
 
 ---登记只在本代初始化成功后可见，同名入口不能重复登记。
 ---@param entry IslandServiceEntry
----@param handler fun(request: IslandServiceRequest): string
+---@param handler fun(request: IslandServiceRequest): string? # 直接返回字节串，或调用 request:defer() 后不返回值。
 ---@return IslandServiceRegistration
 function services.register(entry, handler) end
 
@@ -60,5 +76,12 @@ function services.snapshot(filter) end
 ---@param callback fun(snapshot: IslandServiceSnapshot)
 ---@return IslandServiceHandle
 function services.watch(filter, callback) end
+
+---只绑定一次具体登记。失效不会自动重连或切换。
+---@param instance IslandServiceInstance
+---@param on_lost? fun(link: IslandServiceLink, reason: string)
+---@return IslandServiceLink? link
+---@return string? err
+function services.bind(instance, on_lost) end
 
 return services

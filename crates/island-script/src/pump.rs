@@ -352,6 +352,7 @@ impl Pump<'_> {
             let timeout =
                 self.subs
                     .wait_set(state.inbox.handle(), last_wait, &mut handles, &mut ids);
+            let timeout = self.services.wait_ms(timeout);
             // SAFETY: All handles are owned by the inbox or this thread's registrations.
             // No callback mutates the registrations during this non-alertable wait.
             let result = unsafe {
@@ -408,6 +409,7 @@ impl Pump<'_> {
                 counter.fetch_add(1, Ordering::Relaxed);
             }
             // Service every ready source class even under continuous native events or messages.
+            self.services.expire();
             let batch = state.inbox.batch_len();
             for _ in 0..batch {
                 if !state.is_active() {

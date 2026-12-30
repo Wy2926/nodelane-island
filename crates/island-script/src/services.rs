@@ -1,5 +1,7 @@
 //! 每个 PluginHost 维护自己的服务目录。锁内只有 Rust 数据，唤醒与 Lua 回调都在锁外。
+mod calls;
 mod lua;
+use calls::{Calls, RequestId};
 pub(crate) use lua::Services;
 
 use crate::{GenerationState, PluginEvent, PluginSpec, ServiceDeclaration};
@@ -53,6 +55,15 @@ struct Peer {
     watching: bool,
     dirty: bool,
     entries: BTreeMap<Arc<str>, Registration>,
+    calls: Calls,
+}
+
+pub(crate) enum Job {
+    Watch(u64),
+    Request(RequestId),
+    Cancelled(RequestId),
+    Done(u64),
+    Lost(u64),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -191,6 +202,7 @@ impl Registry {
         }
         peer.entries.remove(entry);
         if peer.ready {
+            self.invalidate(instance.owner, Some(instance.serial));
             self.changed();
         }
         true
@@ -245,6 +257,7 @@ impl Hub {
                     watching: false,
                     dirty: false,
                     entries: BTreeMap::new(),
+                    calls: Calls::default(),
                 },
             );
             r.changed();
@@ -279,7 +292,7 @@ impl Hub {
 
     pub(crate) fn retire(&self, state: &GenerationState) {
         self.update(|r| {
-            if r.peers.remove(&state.handle).is_some()
+            if r.disconnect(state.handle)
                 && let Some(plugin) = r.plugins.get_mut(&state.plugin)
                 && plugin.generation == Some(state.handle)
             {
