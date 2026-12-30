@@ -548,7 +548,7 @@
 ---宿主 0.4.12 起，Alert 渠道可声明 sound = "default"（缺省，跟随宿主）、"none"、"builtin:clear"、"builtin:soft"、"builtin:drop"、"builtin:bell"、"builtin:radar" 或 "plugin:chime"。
 ---在 ==Channels== 的 Alert 渠道加 loop = true 可循环响铃，提醒结束或被抢占时停止。省略时只响一次。
 ---目录插件可在 ==Sounds== 中声明 chime = { label = "风铃", file = "sounds/chime.wav" }，由宿主统一播放。
----可选 ==Services== 段声明可能提供的入口，如 main = { protocol = "example.document/1" } 或 raw = {}。运行时另行登记。
+---可选 ==Services== 段声明可能提供的入口，如 main = { protocol = "example.document/1" } 或 raw = {}。运行时通过 require "island.services" 登记与发现。
 ---@alias IslandSettingType "toggle"|"number"|"slider"|"select"|"color"|"text"|"tags"|"secret_ref"|"custom"
 
 ---@alias IslandStorageValue boolean|number|string|IslandStorageValue[]|table<string,IslandStorageValue>

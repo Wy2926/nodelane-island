@@ -148,6 +148,7 @@ struct Incoming {
     transient_expand: Option<(u64, ActivityId)>,
     transient_layout: Option<(u64, ActivityId, Size)>,
     positioning: Option<(u64, Arc<[island_core::stage::PositionTarget]>)>,
+    services: Option<u64>,
     executing_preview: Weak<PreviewSlot>,
     closed: bool,
     selected: Option<Arc<PageSlot>>,
@@ -164,6 +165,7 @@ impl Incoming {
             && self.transient_expand.is_none()
             && self.transient_layout.is_none()
             && self.positioning.is_none()
+            && self.services.is_none()
     }
 
     fn forget_transient(&mut self, id: &ActivityId) -> bool {
@@ -293,6 +295,13 @@ impl Incoming {
             } else {
                 PluginEvent::TransientEnded(id)
             });
+        }
+        if self.services.is_some_and(|order| {
+            order < ordinary.min(edit).min(ended).min(layout)
+                && self.transient_expand.as_ref().is_none_or(|e| order < e.0)
+        }) {
+            self.services = None;
+            return Some(PluginEvent::Services);
         }
         if let Some((_, id)) = self
             .transient_expand
@@ -530,6 +539,12 @@ impl Inbox {
                 // 路由仍有效，迟到或重复的回执不入队，也不唤醒插件。
                 return true;
             }
+        } else if matches!(event, PluginEvent::Services) {
+            // 合并唤醒时保留首次排队的位置，持续来信不能把旧请求推到队尾。
+            if inbox.services.is_some() {
+                return true;
+            }
+            inbox.services = Some(order);
         } else if let PluginEvent::PositionContext(revision, context) = event {
             // 全桌面只保留一份快照，独立槽保证最后的解锁通知不会被普通事件挤掉。
             inbox.positioning = Some((revision, context));
@@ -669,6 +684,7 @@ impl Inbox {
         inbox.transient_expand = None;
         inbox.transient_layout = None;
         inbox.positioning = None;
+        inbox.services = None;
         if let Some(slot) = inbox.selected.take() {
             slot.publish(PrefsUpdate::Closed);
         }
@@ -705,6 +721,7 @@ impl Inbox {
         // 终态也计入每轮预算，剩余工作由 finish_batch 继续唤醒。
         let inbox = self.pending.lock().expect("inbox lock");
         (inbox.queue.len()
+            + usize::from(inbox.services.is_some())
             + usize::from(inbox.positioning.is_some())
             + inbox.edits.len()
             + inbox.ended.len()
@@ -1069,10 +1086,15 @@ impl Outbox {
         })
     }
 
-    pub fn sender(self: &Arc<Self>, state: Arc<GenerationState>) -> Sender {
+    pub fn sender(
+        self: &Arc<Self>,
+        state: Arc<GenerationState>,
+        services: Arc<crate::services::Hub>,
+    ) -> Sender {
         Sender {
             out: Arc::downgrade(self),
             state,
+            services,
             commands: false,
             retired: Arc::new(AtomicBool::new(false)),
         }
@@ -1203,6 +1225,7 @@ impl Outbox {
 pub(crate) struct Sender {
     out: Weak<Outbox>,
     pub(crate) state: Arc<GenerationState>,
+    pub(crate) services: Arc<crate::services::Hub>,
     pub(crate) commands: bool,
     retired: Arc<AtomicBool>,
 }
@@ -1600,6 +1623,8 @@ impl Sender {
     }
 
     pub(crate) fn transition<const N: usize>(&self, reason: Retirement, controls: [Input; N]) {
+        // 控制消息可能需要等界面腾出空间。先关闭本代服务，禁止新请求趁交接进入。
+        self.services.retire(&self.state);
         let Some(out) = self.out.upgrade() else {
             self.state.stop();
             return;
@@ -1669,7 +1694,7 @@ mod tests {
             Arc::default(),
         )
         .unwrap();
-        let mut sender = out.sender(state);
+        let mut sender = out.sender(state, Arc::default());
         sender.commands = true;
         watchdog.register(sender.clone());
         sender
@@ -1952,13 +1977,16 @@ mod tests {
     #[test]
     fn coalesced_wakes_survive_overflow_once() {
         let inbox = Inbox::new().unwrap();
+        inbox.push(PluginEvent::Services);
         for _ in 0..10 {
             inbox.push(PluginEvent::Notifications);
             inbox.push(PluginEvent::HttpReady);
+            inbox.push(PluginEvent::Services);
         }
         for i in 0..=CAPACITY {
             inbox.push(PluginEvent::Presentation(i.to_string().into(), None));
         }
+        assert!(matches!(inbox.pop(), Some(PluginEvent::Services)));
         assert!(matches!(inbox.pop(), Some(PluginEvent::Notifications)));
         assert!(matches!(inbox.pop(), Some(PluginEvent::HttpReady)));
         assert!(matches!(inbox.pop(), Some(PluginEvent::Presentation(..))));

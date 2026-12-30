@@ -92,6 +92,8 @@ pub enum PluginEvent {
     Notifications,
     /// 只合并唤醒，未分发的 HTTP 回执仍可逐个取消。
     HttpReady,
+    /// 服务目录及通信共用一次唤醒。业务载荷留在本宿主内，按代次取出。
+    Services,
     PrefsOpen(PrefsSessionId),
     PrefsAction(PrefsSessionId, PrefsActionEvent),
     PrefsClose(PrefsSessionId),
@@ -134,6 +136,7 @@ pub struct PluginHost {
     pub(crate) session: Option<Arc<crate::supervisor::Session>>,
     watchdog: Arc<Watchdog>,
     pub(crate) notifications: Arc<crate::notifications::Hub>,
+    pub(crate) services: Arc<crate::services::Hub>,
 }
 
 impl PluginHost {
@@ -150,6 +153,7 @@ impl PluginHost {
             session: None,
             watchdog: Watchdog::start()?,
             notifications: Arc::default(),
+            services: Arc::default(),
         })
     }
 
@@ -160,13 +164,14 @@ impl PluginHost {
     pub unsafe fn open(config_dir: &Path) -> Result<Self, HostError> {
         let mut discovery = discover(config_dir)?;
         let mut host = Self::new()?;
+        host.scan_complete(false);
         host.router.diagnostics.scanned(&mut discovery);
         host.notifications.configure(discovery.notification_sources);
         for spec in discovery.plugins {
             // SAFETY: open's caller trusts every discovered plugin.
             unsafe { host.load(spec, None)? };
         }
-        host.router.diagnostics.scan_complete(true);
+        host.scan_complete(true);
         Ok(host)
     }
 
@@ -209,7 +214,8 @@ impl PluginHost {
                 self.notifications.clone(),
             )?;
             diagnostics.launch_error(&spec.id, None);
-            let mut out = self.out.sender(state.clone());
+            self.services.start(&spec, &state);
+            let mut out = self.out.sender(state.clone(), self.services.clone());
             // 无头 PluginHost 只消费 HostCommand；全局注册随 Supervisor 的输入转发启用。
             out.commands = self.session.is_some();
             self.watchdog.register(out.clone());
@@ -273,6 +279,10 @@ impl PluginHost {
 
     pub(crate) fn remember(&mut self, spec: PluginSpec) {
         self.router.diagnostics.remember(&spec);
+        if !self.running.contains_key(&spec.id) {
+            self.services
+                .offline(&spec, self.router.diagnostics.is_quarantined(&spec.id));
+        }
         if let Some(old) = self.plugins.iter_mut().find(|p| p.id == spec.id) {
             *old = spec;
         } else {
@@ -282,7 +292,13 @@ impl PluginHost {
 
     pub(crate) fn forget(&mut self, plugin: &str) {
         self.router.diagnostics.forget(plugin);
+        self.services.forget(plugin);
         self.plugins.retain(|spec| spec.id != plugin);
+    }
+
+    pub(crate) fn scan_complete(&self, complete: bool) {
+        self.router.diagnostics.scan_complete(complete);
+        self.services.scanning(!complete);
     }
 
     pub(crate) fn transition<const N: usize>(

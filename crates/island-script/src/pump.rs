@@ -159,6 +159,7 @@ impl Worker {
         // 按需加载内置 SDK，不使用的插件不编译源码，也无需额外搜索路径。
         let preload = package.get::<Table>("preload")?;
         let http = Http::install(lua, &preload, self.state.clone())?;
+        let services = crate::services::Services::install(lua, &preload, &self.out, &spec)?;
         for (name, source) in [
             (
                 "presentation",
@@ -236,6 +237,7 @@ impl Worker {
             island,
             subs: &subs,
             http,
+            services,
             publications,
             handlers,
             positioning,
@@ -256,6 +258,7 @@ impl Worker {
             }) {
                 Ok(()) => {
                     self.state.inbox.initialized();
+                    self.out.services.ready(self.state.handle);
                     self.out.enable_commands(activity_prefix, &commands);
                 }
                 Err(e) => self.start_failed(&error_message(&e)),
@@ -331,6 +334,7 @@ struct Pump<'a> {
     island: Table,
     subs: &'a Subscriptions,
     http: Rc<Http>,
+    services: Rc<crate::services::Services>,
     publications: Publications,
     handlers: CommandHandlers,
     positioning: Rc<crate::positioning::Positioning>,
@@ -541,6 +545,19 @@ impl Pump<'_> {
                 self.emit("presentation", (&*id, p.map(|p| p.as_str())))
             }
             PluginEvent::Notifications => self.notifications(),
+            PluginEvent::Services => {
+                for job in self.services.pending() {
+                    if !self.worker.state.is_active()
+                        || self
+                            .worker
+                            .call(|| self.services.dispatch(self.lua, job))
+                            .is_break()
+                    {
+                        return Ok(Flow::Break(()));
+                    }
+                }
+                Flow::Continue(())
+            }
             PluginEvent::HttpReady => {
                 for id in self.http.ready() {
                     if !self.worker.state.is_active()

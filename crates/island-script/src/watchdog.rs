@@ -247,7 +247,7 @@ mod tests {
         let owner = unsafe { GetCurrentThreadId() };
         state.thread_id.store(owner, Ordering::Release);
         let out = Arc::new(Outbox::new().unwrap());
-        watchdog.register(out.sender(state.clone()));
+        watchdog.register(out.sender(state.clone(), Arc::default()));
         let counts = || {
             let s = watchdog.schedule.lock().unwrap();
             (s.armed.is_some(), s.arms, s.wakes)

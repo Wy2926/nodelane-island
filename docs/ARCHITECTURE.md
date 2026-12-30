@@ -27,7 +27,7 @@ crates/
                   场景差分与迁移 · 多 Blob 几何、附着展开与拖动脱离/融合 · 偏好值契约与校验
   island-http/    宿主、偏好进程与插件共用的 libcurl Multi 传输、Windows 系统代理解析与备用路由规则
   island-script/  mlua + LuaJIT：插件包与安装记录、插件发现、Header 与 Channel 解析、每插件线程、
-                  Lua 表 ↔ View / 偏好页转换、island.http、island.secrets、热重载、Safe Mode、island.h ABI
+                  Lua 表 ↔ View / 偏好页转换、island.services、island.http、island.secrets、热重载、Safe Mode、island.h ABI
   island-win/     Win32 窗口 · DirectComposition · D3D11/D2D/DirectWrite 渲染 ·
                   输入与命中测试 · 显示器/DPI/前台窗口检测 · 偏好进程通信与同源离屏预览
     preferences/  island-preferences.exe：GPUI 窗口、系统文件选择器、预览栅格化和商店图片加载
@@ -35,7 +35,7 @@ crates/
                   ZIP 更新程序 island-updater.exe：交接、逐文件更新和中断恢复
                   独立作者工具 island-cli.exe：打包验签、截图托管、提审与进度查询、自管源发布与下架
 sdk/
-  lua/               LuaLS 类型声明（含 island/http.d.lua）、呈现与表单模块
+  lua/               LuaLS 类型声明（含 island/services.d.lua、island/http.d.lua）、呈现与表单模块
   include/island.h   原生模块回调宿主的 C ABI
 ```
 
@@ -163,6 +163,7 @@ core 的 Arbiter 按常驻胶囊分别决定锚点层与展开层。Dock 是未�
 - **安装生效**：[安装记录的原子替换](adr/0014-managed-plugin-installations.md)是唯一生效点。下载、验签、解包或写入失败时明确报错，原记录有效，旧版继续运行。替换成功立即热重载，保留停用及 Safe Mode 状态。新版初始化失败仍保留新版，按运行诊断和重载流程处理。
 - **开发源码**：仅 Debug 或 `dev-tools` 构建显式传入 [`--dev-plugins DIR`](plugin-api/runtime.md) 时加载并监听指定目录的源码。同 ID 受管插件优先。
 - **无条件信任**：VM 用 `Lua::unsafe_new_with(StdLib::ALL, …)` 创建，`ffi`、`debug`、`io`、`os`、`package.loadlib` 全开；不做沙箱、不做权限弹窗（[ADR-0003](adr/0003-trusted-in-process-plugins.md)）。
+- **[插件协作](plugin-api/services.md)**由每个 `PluginHost` 的[服务目录](adr/0018-plugin-services.md)管理。可读的声明与本代实际登记分别列出。目录变化用独立的有界 `PluginEvent::Services` 槽合并唤醒，回调只在观察者自己的消息泵执行。宿主不选择提供者。
 - **内置 HTTP**：`island-script` 通过 `package.preload` 向每个 VM 注册 [island.http](plugin-api/http.md)，首次 `require` 时加载。所有插件共用一条按需启动的 libcurl 传输线程，无需额外网络 DLL 或子进程。[代理](plugin-api/http.md#代理)、代理凭据和超时按请求生效。同步调用只阻塞发起请求的插件线程。异步结果由原代次的插件线程回调，取消或卸载后丢弃。
 - **模块查找**：`package.cpath` 只查当前插件的本代影子目录，见[装配 DLL](plugin-api/native.md)。宿主直接拼接 Windows 路径，避免 LuaJIT 把目录中的 `;` 和 `\\?\` 当作搜索模板。每代插件将目录内的 DLL 按相对路径复制到 `%LOCALAPPDATA%\Island\shadow\<plugin>\<gen>\`，通过激活上下文和 `LOAD_WITH_ALTERED_SEARCH_PATH` 隔离同名依赖。`island.native()` 指向本代影子目录，原目录可随时重新编译。
 - **健壮性代替安全性**：

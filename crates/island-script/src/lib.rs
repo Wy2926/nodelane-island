@@ -19,6 +19,7 @@ mod publication;
 pub mod publisher;
 mod pump;
 mod secrets;
+mod services;
 mod shadow;
 mod storage;
 mod subscriptions;

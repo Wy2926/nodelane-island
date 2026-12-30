@@ -13,6 +13,8 @@ mod publication;
 mod schema;
 #[path = "runtime/secrets.rs"]
 mod secrets;
+#[path = "runtime/services.rs"]
+mod services;
 #[path = "runtime/support.rs"]
 mod support;
 #[path = "runtime/threads.rs"]

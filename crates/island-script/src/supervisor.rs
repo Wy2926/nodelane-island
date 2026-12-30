@@ -472,6 +472,8 @@ impl Coordinator {
                     };
                     if self.session.crash.release(&id) {
                         self.host.router.diagnostics.quarantine(None);
+                        // 后续校验或创建代次仍可能失败。此时隔离已经解除。
+                        self.host.services.offline(&launch.spec, false);
                         if let Err(error) = self.start(launch, Start::Retry) {
                             self.launch_error(&id, &error);
                         }
@@ -530,7 +532,7 @@ impl Coordinator {
             Scan::Retry(id) => Some(id),
             _ => None,
         };
-        self.host.router.diagnostics.scan_complete(false);
+        self.host.scan_complete(false);
         let config = &self.paths.config_dir;
         let result = self
             .host
@@ -567,7 +569,7 @@ impl Coordinator {
                 // 配置无效时不能沿用可能已被用户撤销的通知授权。
                 self.host.notifications.configure(None);
                 self.host.router.report_config_error(error);
-                self.host.router.diagnostics.scan_complete(true);
+                self.host.scan_complete(true);
                 self.update_hotkey(None, false);
                 return None;
             }
@@ -693,7 +695,7 @@ impl Coordinator {
         }
         self.reload_all = false;
         self.reload_plugins.clear();
-        self.host.router.diagnostics.scan_complete(true);
+        self.host.scan_complete(true);
         if let Some(done) = &self.host.router.after_scan {
             done();
         }
@@ -701,6 +703,7 @@ impl Coordinator {
     }
 
     fn launch_error(&self, id: &str, error: &HostError) {
+        self.host.services.launch_failed(id);
         tracing::warn!(plugin = id, %error, "updating plugin generation");
         self.host
             .router

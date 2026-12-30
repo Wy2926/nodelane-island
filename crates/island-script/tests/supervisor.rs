@@ -19,6 +19,8 @@ mod native_fixture;
 mod positioning;
 #[path = "supervisor/prefs.rs"]
 mod prefs;
+#[path = "supervisor/services.rs"]
+mod services;
 #[path = "supervisor/themes.rs"]
 mod themes;
 
