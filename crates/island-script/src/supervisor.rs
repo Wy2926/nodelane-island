@@ -10,7 +10,7 @@ use crate::{
     watch::{Change, Changes, Notifications, Wake, WatchSet},
 };
 use island_core::{
-    AutoHideDelay, DockPosition, IslandScale, MinimalThreshold, MonitorPolicy,
+    AutoHideDelay, DockPosition, IslandScale, MinimalThreshold, MonitorPolicy, Spacing,
     hotkey::Bindings,
     stage::{HidePolicy, Input, ReducedMotionPolicy},
 };
@@ -346,6 +346,7 @@ fn supervise(
         monitor_policy: None,
         dock_position: None,
         scale: None,
+        spacing: None,
         minimal_threshold: None,
         reduced_motion: None,
         hide_policy: None,
@@ -377,6 +378,7 @@ struct Coordinator {
     monitor_policy: Option<MonitorPolicy>,
     dock_position: Option<DockPosition>,
     scale: Option<IslandScale>,
+    spacing: Option<Spacing>,
     minimal_threshold: Option<MinimalThreshold>,
     reduced_motion: Option<ReducedMotionPolicy>,
     hide_policy: Option<HidePolicy>,
@@ -611,6 +613,9 @@ impl Coordinator {
             out.control(Input::HidePolicy(found.hide_policy.clone(), None));
         }
         // 同时改动多项时，用新动效和隐藏策略决定 Dock 是否直接落位。
+        if self.spacing.replace(found.spacing) != Some(found.spacing) {
+            out.control(Input::Spacing(found.spacing));
+        }
         if self.dock_position.replace(found.dock_position) != Some(found.dock_position) {
             out.control(Input::DockPosition(found.dock_position));
         }

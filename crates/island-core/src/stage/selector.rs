@@ -198,13 +198,12 @@ impl<M: TextMeasurer> Stage<M> {
         let left = edge == Some(DockEdge::Left);
         let viewport = self.anchor_viewport(parent);
         let work = viewport.work;
+        let bounds = self.anchor_bounds(parent);
         let mut c = self.metrics();
-        let row_step = c
-            .compact_height
-            .min((work.height - 2. * crate::TOP_MARGIN).max(1.));
+        let row_step = c.compact_height.min(bounds.height.max(1.));
         // 相邻行的圆角重叠成直边，保留各行独立的内容、手势与导航身份。
         let radius = row_step * 0.25;
-        let available = work.width - 2. * crate::TOP_MARGIN - if side { base.width } else { 0. };
+        let available = bounds.width - if side { base.width } else { 0. };
         let width = PANEL_WIDTH
             .min(ExpandedSize::width_limit(viewport.monitor.width))
             .min(available)
@@ -217,13 +216,13 @@ impl<M: TextMeasurer> Stage<M> {
         let count = choices.len().min(MAX_ROWS);
         let (bottom, room) = if side {
             // 首行向内，沿锚点钳制后的中心决定其余行伸向哪一侧。
-            let first = viewport.side_rect(base, cy, size, left, false, -radius);
-            let above = first.y - work.y - crate::TOP_MARGIN;
-            let below = work.bottom() - crate::TOP_MARGIN - first.bottom();
+            let first = bounds.side_rect(base, cy, size, left, false, -radius);
+            let above = first.y - bounds.y;
+            let below = bounds.bottom() - first.bottom();
             (above > below, row_step + above.max(below))
         } else {
-            let above = base.y.min(work.bottom()) - work.y - crate::TOP_MARGIN - radius;
-            let below = work.bottom() - crate::TOP_MARGIN - base.bottom() - radius;
+            let above = base.y.min(work.bottom()) - bounds.y - radius;
+            let below = bounds.bottom() - base.bottom() - radius;
             // 自由停放优先向下；放不下整列时选余量较大的一侧，避免列表越界。
             let up = match edge {
                 None => below < row_step * count as f32 && above > below,
@@ -271,14 +270,14 @@ impl<M: TextMeasurer> Stage<M> {
             )
         };
         let mut rect = if side {
-            viewport.side_rect(base, cy, size, left, false, -radius)
+            bounds.side_rect(base, cy, size, left, false, -radius)
         } else {
             let y = if bottom {
                 base.y.min(work.bottom()) + radius - size.height
             } else {
                 base.bottom() - radius
             };
-            let mut panel = viewport.fit_rect(base.right() - width, y, size);
+            let mut panel = bounds.fit_rect(base.right() - width, y, size);
             if base.y >= work.bottom() {
                 panel.y = work.bottom() - size.height;
             }
@@ -360,8 +359,9 @@ impl<M: TextMeasurer> Stage<M> {
             let t = &mut targets[i];
             let size = Size::new(t.rect.width, t.rect.height);
             let edge = self.edge(*t.id.anchor());
+            let bounds = self.spacing.bounds(viewport, edge);
             if let Some(center) =
-                clamp_parked(viewport, zone, t.rect.midpoint(), size, &resting, edge)
+                clamp_parked(bounds, zone, t.rect.midpoint(), size, &resting, edge)
             {
                 t.rect = Rect::around(center, size);
             }

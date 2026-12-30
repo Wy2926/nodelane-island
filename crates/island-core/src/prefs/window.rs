@@ -4,8 +4,8 @@ use super::{
     PreviewUnavailable, SettingValue, SettingValues, SettingsSchema,
 };
 use crate::{
-    AutoHideDelay, DockPosition, Hotkey, HotkeyConfig, IslandScale, MinimalThreshold,
-    MonitorPolicy, ReducedMotionPolicy,
+    AutoHideDelay, DockPosition, Gap, Hotkey, HotkeyConfig, IslandScale, MinimalThreshold,
+    MonitorPolicy, ReducedMotionPolicy, Spacing,
     activity::{
         ActivityId, ChannelId, ChannelPolicy, CompactOverride, DetachedGroup, InterruptionLevel,
         Presentation, Residency,
@@ -264,6 +264,7 @@ pub struct Environment {
     pub theme: ThemeChoice,
     pub dock_position: DockPosition,
     pub scale: IslandScale,
+    pub spacing: Spacing,
     pub minimal_threshold: MinimalThreshold,
     pub auto_hide_dock: bool,
     pub auto_hide_delay: AutoHideDelay,
@@ -294,6 +295,7 @@ impl Default for Environment {
             theme: ThemeChoice::default(),
             dock_position: DockPosition::default(),
             scale: IslandScale::default(),
+            spacing: Spacing::default(),
             minimal_threshold: MinimalThreshold::default(),
             auto_hide_dock: false,
             auto_hide_delay: AutoHideDelay::default(),
@@ -437,6 +439,8 @@ pub enum Command {
     Theme(ThemeChoice),
     DockPosition(DockPosition),
     Scale(IslandScale),
+    EdgeMargin(Gap),
+    SegmentGap(Option<Gap>),
     MinimalThreshold(MinimalThreshold),
     CompactWidth(Arc<str>, Option<CompactOverride>),
     AutoHideDock(bool),

@@ -2374,7 +2374,7 @@ fn environment() {
         });
         shot(&prefs, name);
     }
-    click(&prefs, 388., 391.);
+    click(&prefs, 388., 441.);
     let position = || match next() {
         Ok(Command::DockPosition(pos)) => pos,
         _ => panic!("未收到停靠区位置"),
@@ -2405,6 +2405,19 @@ fn environment() {
     }
     keypress(&prefs, "enter");
     assert!(matches!(next(), Ok(Command::MinimalThreshold(t)) if t.percent() == Some(30)));
+    click(&prefs, 1030., 495.);
+    keypress(&prefs, "down");
+    keypress(&prefs, "enter");
+    assert!(matches!(next(), Ok(Command::EdgeMargin(g)) if g.dip() == 9));
+    click(&prefs, 1030., 559.);
+    keypress(&prefs, "down");
+    keypress(&prefs, "enter");
+    assert!(matches!(next(), Ok(Command::SegmentGap(Some(g))) if g.dip() == 0));
+    drive(&prefs, |p, _, cx| {
+        p.scroll.set_offset(point(px(0.), px(-100.)));
+        cx.notify();
+    });
+    settle(&prefs);
     click(&prefs, 950., 577.);
     shot(&prefs, "environment-themes");
     keypress(&prefs, "down");
@@ -2415,7 +2428,7 @@ fn environment() {
     assert!(matches!(next(), Ok(Command::ExpandOnHover(true))));
     shot(&prefs, "environment-hover");
     drive(&prefs, |p, _, cx| {
-        p.scroll.set_offset(point(px(0.), px(-433.)));
+        p.scroll.set_offset(point(px(0.), px(-533.)));
         cx.notify();
     });
     settle(&prefs);
@@ -2435,7 +2448,7 @@ fn environment() {
     }
     drive(&prefs, |p, _, cx| {
         // 自动隐藏展开后再滚过一行，让全屏与最大化开关回到原点击位置。
-        p.scroll.set_offset(point(px(0.), px(-498.)));
+        p.scroll.set_offset(point(px(0.), px(-598.)));
         cx.notify();
     });
     settle(&prefs);
@@ -2517,7 +2530,7 @@ fn environment() {
     click(&prefs, 30., 36.);
     shot(&prefs, "environment-compact-dark");
     drive(&prefs, |p, _, cx| {
-        p.scroll.set_offset(point(px(0.), px(-435.)));
+        p.scroll.set_offset(point(px(0.), px(-565.)));
         cx.notify();
     });
     shot(&prefs, "allowlists-compact-dark");

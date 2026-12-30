@@ -190,6 +190,53 @@ impl Rect {
     }
 }
 
+/// 偏好窗口和配置文件共用的整数 DIP 间距。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gap(u8);
+
+impl Gap {
+    pub const MAX: u8 = 24;
+
+    pub fn options() -> impl Iterator<Item = Self> {
+        (0..=Self::MAX).map(Self)
+    }
+
+    pub fn from_dip(value: u8) -> Option<Self> {
+        (value <= Self::MAX).then_some(Self(value))
+    }
+
+    pub fn dip(self) -> u8 {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spacing {
+    pub edge_margin: Gap,
+    /// 缺省跟随主题，显式零值取消单元热区之间的留白。
+    pub segment_gap: Option<Gap>,
+}
+
+impl Default for Spacing {
+    fn default() -> Self {
+        Self {
+            edge_margin: Gap(TOP_MARGIN as u8),
+            segment_gap: None,
+        }
+    }
+}
+
+impl Spacing {
+    // 只调整工作区吸附。自由停放沿用原有的安全边距。
+    pub(crate) fn margin(self, edge: Option<DockEdge>) -> f32 {
+        edge.map_or(TOP_MARGIN, |_| f32::from(self.edge_margin.dip()))
+    }
+
+    pub(crate) fn bounds(self, viewport: Viewport, edge: Option<DockEdge>) -> Rect {
+        viewport.work.outset(-self.margin(edge))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Viewport {
     pub monitor: Rect,
@@ -251,16 +298,15 @@ impl DockEdge {
         (distance(edge) <= 24.).then_some(edge)
     }
 
-    pub(crate) fn place(self, viewport: Viewport, center: Point, size: Size) -> Rect {
-        let work = viewport.work;
+    pub(crate) fn place(self, bounds: Rect, center: Point, size: Size) -> Rect {
         let mut r = Rect::around(center, size);
         match self {
-            Self::Top => r.y = work.y + TOP_MARGIN,
-            Self::Bottom => r.y = work.bottom() - TOP_MARGIN - size.height,
-            Self::Left => r.x = work.x + TOP_MARGIN,
-            Self::Right => r.x = work.right() - TOP_MARGIN - size.width,
+            Self::Top => r.y = bounds.y,
+            Self::Bottom => r.y = bounds.bottom() - size.height,
+            Self::Left => r.x = bounds.x,
+            Self::Right => r.x = bounds.right() - size.width,
         }
-        viewport.fit_rect(r.x, r.y, size)
+        bounds.fit_rect(r.x, r.y, size)
     }
 }
 
@@ -385,17 +431,25 @@ impl DockPosition {
         }
     }
 
-    pub(crate) fn raster_x(self, viewport: Viewport, contour: Contour, slot: Option<Rect>) -> f32 {
+    pub(crate) fn raster_x(
+        self,
+        viewport: Viewport,
+        contour: Contour,
+        slot: Option<Rect>,
+        spacing: Spacing,
+    ) -> f32 {
         let r = contour.rect();
         // 自定义中心被工作区钳制时，也和左右预设一样从固定端生长。
-        let fraction = self.placement().fx;
-        let margin = TOP_MARGIN + r.width * 0.5;
+        let placement = self.placement();
+        let fraction = placement.fx;
+        let inset = spacing.margin(placement.edge);
+        let margin = inset + r.width * 0.5;
         let (edge, end) = if fraction < 0.5 && fraction * viewport.work.width <= margin {
-            (r.x, slot.map_or(viewport.work.x + TOP_MARGIN, |s| s.x))
+            (r.x, slot.map_or(viewport.work.x + inset, |s| s.x))
         } else if fraction > 0.5 && (1. - fraction) * viewport.work.width <= margin {
             (
                 r.right(),
-                slot.map_or(viewport.work.right() - TOP_MARGIN, Rect::right),
+                slot.map_or(viewport.work.right() - inset, Rect::right),
             )
         } else {
             return contour.center.x;
@@ -408,9 +462,12 @@ impl DockPosition {
         }
     }
 
-    pub(crate) fn rect(self, viewport: Viewport, size: Size) -> Rect {
-        let rect = Rect::around(viewport.restore(self.placement()), size);
-        viewport.fit_rect(rect.x, rect.y, size)
+    pub(crate) fn rect(self, viewport: Viewport, size: Size, spacing: Spacing) -> Rect {
+        let p = self.placement();
+        let rect = Rect::around(viewport.restore(p), size);
+        spacing
+            .bounds(viewport, p.edge)
+            .fit_rect(rect.x, rect.y, size)
     }
 }
 
@@ -432,6 +489,10 @@ impl Viewport {
         (y < self.monitor.bottom()).then_some(y)
     }
 
+    pub(crate) fn inset_work(self) -> Rect {
+        self.work.outset(-TOP_MARGIN)
+    }
+
     pub fn dock(self) -> Point {
         self.dock_zone().midpoint()
     }
@@ -448,7 +509,7 @@ impl Viewport {
     /// Minimum attraction zone while the Dock is Idle or hidden.
     pub fn dock_zone(self) -> Rect {
         DockPosition::default()
-            .rect(self, MIN_COMPACT)
+            .rect(self, MIN_COMPACT, Spacing::default())
             .outset(DROP_MARGIN)
     }
     pub fn placement(self, p: Point) -> Placement {
@@ -475,10 +536,10 @@ impl Viewport {
         )
     }
 
-    pub(crate) fn parked(self, p: Placement, size: Size) -> Point {
+    pub(crate) fn parked(self, p: Placement, size: Size, bounds: Rect) -> Point {
         let center = self.restore(p);
         p.edge
-            .map_or(center, |edge| edge.place(self, center, size).midpoint())
+            .map_or(center, |edge| edge.place(bounds, center, size).midpoint())
     }
 
     // 沿锚点主轴至少重叠一个端盖直径，以便液桥连续。
@@ -487,6 +548,46 @@ impl Viewport {
         (center - length * 0.5).clamp(start - (length - overlap), start + (span - overlap))
     }
 
+    pub fn attached_rect(self, anchor: Rect, cx: f32, size: Size, absorbed: bool) -> Rect {
+        self.attached_rect_with_gap(anchor, cx, size, absorbed, 6., self.inset_work())
+    }
+
+    pub(crate) fn attached_rect_with_gap(
+        self,
+        anchor: Rect,
+        cx: f32,
+        size: Size,
+        absorbed: bool,
+        gap: f32,
+        bounds: Rect,
+    ) -> Rect {
+        let x = Self::align_attachment(anchor.x, anchor.width, cx, size.width, anchor.height);
+        if anchor.y >= self.work.bottom() {
+            // 任务栏内的锚点已留出液桥间距，正文贴工作区下沿，不能再多扣 8 DIP。
+            let mut rect = bounds.fit_rect(x, self.work.bottom(), size);
+            rect.y = (self.work.bottom().min(anchor.y - gap) - size.height).max(self.work.y);
+            return rect;
+        }
+        // 净距大于整屏余量时先压缩间隔，避免顶边锚点错误翻面后被展开体覆盖。
+        let room = bounds.height - anchor.height - size.height;
+        let gap = gap.min(room.max(0.));
+        let below = anchor.bottom() + gap;
+        let y = if absorbed {
+            anchor.y
+        } else if below + size.height > bounds.bottom() {
+            anchor.y - gap - size.height
+        } else {
+            below
+        };
+        let mut rect = bounds.fit_rect(x, y, size);
+        if anchor.y < bounds.y && y + size.height <= bounds.bottom() {
+            rect.y = y.max(self.monitor.y);
+        }
+        rect
+    }
+}
+
+impl Rect {
     // 侧边只改变附着方向，展开体和更多行内部仍按正常阅读方向布局。
     pub(crate) fn side_rect(
         self,
@@ -503,60 +604,23 @@ impl Viewport {
             (true, false) => anchor.right() + gap,
             (false, false) => anchor.x - gap - size.width,
         };
-        let y = Self::align_attachment(anchor.y, anchor.height, cy, size.height, anchor.width);
+        let y = Viewport::align_attachment(anchor.y, anchor.height, cy, size.height, anchor.width);
         self.fit_rect(x, y, size)
-    }
-
-    pub fn attached_rect(self, anchor: Rect, cx: f32, size: Size, absorbed: bool) -> Rect {
-        self.attached_rect_with_gap(anchor, cx, size, absorbed, 6.)
-    }
-
-    pub(crate) fn attached_rect_with_gap(
-        self,
-        anchor: Rect,
-        cx: f32,
-        size: Size,
-        absorbed: bool,
-        gap: f32,
-    ) -> Rect {
-        let x = Self::align_attachment(anchor.x, anchor.width, cx, size.width, anchor.height);
-        if anchor.y >= self.work.bottom() {
-            // 任务栏内的锚点已留出液桥间距，正文贴工作区下沿，不能再多扣 8 DIP。
-            let mut rect = self.fit_rect(x, self.work.bottom(), size);
-            rect.y = (self.work.bottom().min(anchor.y - gap) - size.height).max(self.work.y);
-            return rect;
-        }
-        // 净距大于整屏余量时先压缩间隔，避免顶边锚点错误翻面后被展开体覆盖。
-        let room = self.work.height - 2. * TOP_MARGIN - anchor.height - size.height;
-        let gap = gap.min(room.max(0.));
-        let below = anchor.bottom() + gap;
-        let y = if absorbed {
-            anchor.y
-        } else if below + size.height > self.work.bottom() - 8. {
-            anchor.y - gap - size.height
-        } else {
-            below
-        };
-        let mut rect = self.fit_rect(x, y, size);
-        if anchor.y < self.work.y + TOP_MARGIN && y + size.height <= self.work.bottom() - 8. {
-            rect.y = y.max(self.monitor.y);
-        }
-        rect
     }
 
     pub(crate) fn fit_rect(self, x: f32, y: f32, size: Size) -> Rect {
         fn axis(start: f32, length: f32, size: f32, at: f32) -> f32 {
             // 分数 DPI 下先求余量再加原点，铺满时两端不会因舍入而倒置。
             let free = length - size;
-            if free >= 16. {
-                at.clamp(start + 8., start + (free - 8.))
+            if free >= 0. {
+                at.clamp(start, start + free)
             } else {
                 start + free * 0.5
             }
         }
         Rect::new(
-            axis(self.work.x, self.work.width, size.width, x),
-            axis(self.work.y, self.work.height, size.height, y),
+            axis(self.x, self.width, size.width, x),
+            axis(self.y, self.height, size.height, y),
             size.width,
             size.height,
         )

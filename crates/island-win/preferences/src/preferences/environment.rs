@@ -8,7 +8,8 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 use island_core::{
-    AutoHideDelay, DockPosition, IslandScale, MinimalThreshold, MonitorPolicy, ReducedMotionPolicy,
+    AutoHideDelay, DockPosition, Gap, IslandScale, MinimalThreshold, MonitorPolicy,
+    ReducedMotionPolicy, Spacing,
     prefs::{
         PluginHealth,
         window::{AppUpdate, Open, Snapshot, ThemeChoice, ThemeStatus, UpdateStage},
@@ -26,6 +27,9 @@ mod home_icon {
     pub const MONITOR: &[u8] =
         outline!("M5 4h14q3 0 3 3v8q0 2-3 2H5q-3 0-3-2V7q0-3 3-3ZM12 17v4m-4 0h8");
     pub const SCALE: &[u8] = outline!("M4 20 20 4M14 4h6v6M4 14v6h6");
+    pub const EDGE: &[u8] =
+        outline!("M3 4h18M12 7v6m-3-3 3-3 3 3M6 16h12a2 2 0 0 1 0 4H6a2 2 0 0 1 0-4Z");
+    pub const GAP: &[u8] = outline!("M3 5v14M21 5v14M6 12h12m-9-3-3 3 3 3m6-6 3 3-3 3");
     pub const COMPACT: &[u8] = outline!("M2 12h7m-4-4 4 4-4 4m17-4h-7m4-4-4 4 4 4");
     pub const HOVER: &[u8] = outline!("M8 8l13 6-6 1-2 6ZM3 3l2 2m4-3v2M2 9h2m9-4 2-2");
     pub const THEME: &[u8] = outline!(
@@ -934,6 +938,32 @@ impl Panel {
             cx,
         )
         .w(control::MONITOR_COMBO);
+        let edge_margin = policy(
+            "吸附边距",
+            env.spacing.edge_margin,
+            Gap::options().map(|g| {
+                let hint = if g == Spacing::default().edge_margin {
+                    "（默认）"
+                } else {
+                    ""
+                };
+                (g, format!("{} DIP{hint}", g.dip()))
+            }),
+            Command::EdgeMargin,
+            locked,
+            cx,
+        )
+        .w(control::MONITOR_COMBO);
+        let segment_gap = policy(
+            "插件间距",
+            env.spacing.segment_gap,
+            std::iter::once((None, "跟随主题".into()))
+                .chain(Gap::options().map(|g| (Some(g), format!("{} DIP", g.dip())))),
+            Command::SegmentGap,
+            locked,
+            cx,
+        )
+        .w(control::MONITOR_COMBO);
         let theme = policy(
             "主题",
             env.theme.clone(),
@@ -995,6 +1025,22 @@ impl Panel {
                 "自动精简",
                 Some("空间不足时简化次要内容。"),
                 threshold,
+            ))
+            .child(setting_divider(c))
+            .child(home_setting(
+                c,
+                home_icon::EDGE,
+                "吸附边距",
+                Some("吸附后与工作区边缘的距离。"),
+                edge_margin,
+            ))
+            .child(setting_divider(c))
+            .child(home_setting(
+                c,
+                home_icon::GAP,
+                "插件间距",
+                Some("同一胶囊内相邻单元的间距。"),
+                segment_gap,
             ));
         let dock = div()
             .flex()

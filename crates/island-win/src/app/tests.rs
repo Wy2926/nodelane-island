@@ -624,6 +624,19 @@ fn activity(name: &str, priority: u8) -> Input {
     plugin_activity("region", name, priority)
 }
 
+fn owner(name: &str) -> Owner {
+    Owner::Activity(ActivityId::new("region", name))
+}
+
+fn dock_center(app: &App, owner: Owner) -> Point {
+    app.stage
+        .segments(&BlobId::Anchor(Anchor::Dock))
+        .find(|s| s.owner == &owner)
+        .unwrap()
+        .rect
+        .midpoint()
+}
+
 fn plugin_activity(plugin: &str, name: &str, priority: u8) -> Input {
     Input::Command(HostCommand::Upsert(Box::new(ActivitySnapshot {
         id: ActivityId::new(plugin, name),
@@ -900,7 +913,13 @@ fn dragging_in_from_another_window_cancels_dwell_until_a_free_move() -> Result<(
 
 #[test]
 fn pointer_messages_hit_the_right_activity_with_a_top_or_left_taskbar() -> Result<(), Error> {
-    use windows::Win32::Graphics::Gdi::ScreenToClient;
+    fn click(app: &mut App, point: Point, now: Duration) -> Result<(), Error> {
+        for message in [WM_LBUTTONDOWN, WM_LBUTTONUP] {
+            app.pointer_message(&mouse(app, message, point), now)?;
+            assert_eq!(app.captured.is_some(), message == WM_LBUTTONDOWN);
+        }
+        Ok(())
+    }
 
     let _desktop = init_desktop()?;
     for (left, top) in [(0, 96), (120, 0)] {
@@ -910,7 +929,8 @@ fn pointer_messages_hit_the_right_activity_with_a_top_or_left_taskbar() -> Resul
             left: -1090,
             top: -810,
             right: -90,
-            bottom: -110,
+            // 工作区高 100 DIP，更多列表只容一行，滚轮必须切换该行的活动。
+            bottom: -810 + top + 125,
         };
         let work = RECT {
             left: rect.left + left,
@@ -951,29 +971,22 @@ fn pointer_messages_hit_the_right_activity_with_a_top_or_left_taskbar() -> Resul
             app.stage.handle(input, now);
         }
         settle(&mut app.stage, &mut now);
-        let screen = |point: Point| POINT {
-            x: rect.left + (point.x * 1.25).floor() as i32,
-            y: rect.top + (point.y * 1.25).floor() as i32,
-        };
-        let pack =
-            |p: POINT| LPARAM((u32::from(p.y as u16) << 16 | u32::from(p.x as u16)) as isize);
-        let owner = |id| Owner::Activity(ActivityId::new("region", id));
-        let dock = BlobId::Anchor(Anchor::Dock);
-        let center = |name| {
-            app.stage
-                .segments(&dock)
-                .find(|s| s.owner == &owner(name))
-                .unwrap()
-                .rect
-                .midpoint()
-        };
-        assert_eq!(
-            app.stage.arbiter().decision().dock,
-            [owner("first"), owner("second")]
-        );
-        let at = pack(screen(center("first")));
-        for (delta, expected) in [(-120_i16, "fourth"), (-120, "third")] {
-            // 与下方点击一样直送指针消息，避免显示器通知将模拟工作区换回真实工作区。
+        let dock = [owner("first"), owner("second")];
+        assert_eq!(app.stage.arbiter().decision().dock, dock);
+        let more = dock_center(&app, Owner::Overflow(Anchor::Dock));
+        click(&mut app, more, now)?;
+        settle(&mut app.stage, &mut now);
+        let row = app
+            .stage
+            .segments(&BlobId::Anchor(Anchor::Dock.row(0)))
+            .next()
+            .unwrap()
+            .rect
+            .midpoint();
+        assert_eq!(app.stage.hit_test(row).unwrap().owner, Some(owner("third")));
+        let p = app.display.screen(row);
+        let at = LPARAM((u32::from(p.y as u16) << 16 | u32::from(p.x as u16)) as isize);
+        for (delta, expected) in [(-120_i16, "fourth"), (120, "third")] {
             app.pointer_message(
                 &MSG {
                     hwnd: app.input_window.0,
@@ -984,35 +997,16 @@ fn pointer_messages_hit_the_right_activity_with_a_top_or_left_taskbar() -> Resul
                 },
                 now,
             )?;
-            assert_eq!(app.display.work, work);
-            assert_eq!(
-                app.stage.arbiter().decision().dock,
-                [owner("first"), owner("second"), owner(expected)]
-            );
             settle(&mut app.stage, &mut now);
+            assert_eq!(app.display.work, work);
+            assert_eq!(app.stage.arbiter().decision().dock, dock);
+            assert_eq!(
+                app.stage.hit_test(row).unwrap().owner,
+                Some(owner(expected))
+            );
         }
-        let third = app
-            .stage
-            .segments(&dock)
-            .find(|s| s.owner == &owner("third"))
-            .unwrap();
-        let mut point = screen(third.rect.midpoint());
-        // SAFETY: Convert the absolute point using the actual HWND before delivering a client message.
-        unsafe {
-            ScreenToClient(app.input_window.0, &mut point).ok()?;
-        }
-        for message in [WM_LBUTTONDOWN, WM_LBUTTONUP] {
-            app.pointer_message(
-                &MSG {
-                    hwnd: app.input_window.0,
-                    message,
-                    lParam: pack(point),
-                    ..Default::default()
-                },
-                now,
-            )?;
-            assert_eq!(app.captured.is_some(), message == WM_LBUTTONDOWN);
-        }
+        click(&mut app, row, now)?;
+        assert!(!app.stage.more_open());
         assert_eq!(
             app.stage.arbiter().decision().expanded(Anchor::Dock),
             Some(&owner("third"))
@@ -1038,7 +1032,7 @@ fn capture_holds_region_until_release_or_cancel_then_installs_detached_placement
         settle(&mut app.stage, &mut now);
         app.draw(false, now)?;
         let before = OwnedRegion::from_window(app.input_window.0);
-        let start = app.stage.frame().blobs[0].contour.center;
+        let start = dock_center(&app, owner("first"));
         let landing = app.display.viewport().restore(Placement::clamped(0.3, 0.6));
         let pixel = app.display.screen(landing);
         app.pointer_message(&mouse(&app, WM_LBUTTONDOWN, start), now)?;
@@ -2065,7 +2059,7 @@ fn canvas_hover_requests_one_frame_beat_without_extra_presents_then_sleeps() -> 
 
     let mut bounds = None;
     app.stage.draw_commands(|c| {
-        if matches!(c.paint, island_core::layout::Paint::Canvas(_)) {
+        if matches!(c.paint, island_core::layout::Paint::Canvas(canvas) if canvas.hover) {
             bounds = Some(c.rect);
         }
     });

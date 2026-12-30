@@ -394,7 +394,6 @@ fn only_free_window_motion_can_switch_the_activity_being_read() -> Result<(), Er
         vec![],
         |app, _| {
             let mut now = Duration::ZERO;
-            let dock = BlobId::Anchor(Anchor::Dock);
             for input in [
                 activity("first", 2),
                 activity("second", 1),
@@ -403,12 +402,12 @@ fn only_free_window_motion_can_switch_the_activity_being_read() -> Result<(), Er
                 app.stage.handle(input, now);
             }
             settle(&mut app.stage, &mut now);
-            let first = app.stage.segments(&dock).next().unwrap().rect.midpoint();
+            let first = dock_center(app, owner("first"));
             app.stage.handle(Input::Down(first, Gesture::Left), now);
             app.stage.handle(Input::Up(first), now);
             settle(&mut app.stage, &mut now);
             app.draw(false, now)?;
-            let second = app.stage.segments(&dock).last().unwrap().rect.midpoint();
+            let second = dock_center(app, owner("second"));
             let screen = app.display.screen(second);
             CURSOR.set(Some(Some(screen)));
             assert!(app.input_at(screen));
@@ -419,7 +418,6 @@ fn only_free_window_motion_can_switch_the_activity_being_read() -> Result<(), Er
             app.sync_cursor(now)?;
             now += Duration::from_millis(200);
             app.stage.expire(now);
-            let owner = |name| Owner::Activity(ActivityId::new("region", name));
             assert!(app.stage.reading_owners().eq([&owner("first")]));
             let next = POINT {
                 x: screen.x + 1,

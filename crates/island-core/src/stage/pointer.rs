@@ -310,8 +310,11 @@ impl<M: TextMeasurer> Stage<M> {
         {
             let anchor_click = self.arbiter.allows_anchor_click(b.id.anchor().parent());
             let hover = anchor_click && hovered.is_some_and(|h| h.blob == b.id);
-            let down =
-                anchor_click && pressed.is_some_and(|h| h.blob == b.id && h.control().is_none());
+            let multi =
+                b.id.more() || b.segments.len() > 1 || matches!(b.owner, Some(Owner::Overflow(_)));
+            let down = !multi
+                && anchor_click
+                && pressed.is_some_and(|h| h.blob == b.id && h.control().is_none());
             let drag = self
                 .drag
                 .as_ref()
@@ -321,8 +324,9 @@ impl<M: TextMeasurer> Stage<M> {
             let press_scale = theme.and_then(|t| t.press_scale).unwrap_or(0.96);
             let hover_scale = theme.and_then(|t| t.hover_scale);
             b.pressed = down;
-            let multi =
-                b.id.more() || b.segments.len() > 1 || matches!(b.owner, Some(Owner::Overflow(_)));
+            // 常驻三点独立响应按压，不阻止主题放大单活动 Dock。
+            let single_with_more = matches!(b.segments.as_slice(), [item, entry]
+                if matches!(item.owner, Owner::Activity(_)) && entry.kind == SegmentKind::Selector);
             // 仅实测空隙内允许主题主动放大；预览和避让仍不放大。Body::transform 逐帧约束回弹。
             let taskbar = b.taskbar_slot.is_some()
                 || b.id.dock() && self.dock_position.taskbar()
@@ -332,11 +336,11 @@ impl<M: TextMeasurer> Stage<M> {
                 1.
             } else if dragging {
                 1.04
-            } else if b.in_expansion || multi {
+            } else if b.in_expansion {
                 1.
             } else if down {
                 press_scale
-            } else if hover {
+            } else if hover && (!multi || single_with_more && hover_scale.is_some()) {
                 hover_scale.unwrap_or(if b.owner.is_none() { 1.04 } else { 1.025 })
             } else {
                 1.
@@ -695,7 +699,8 @@ impl<M: TextMeasurer> Stage<M> {
                 };
                 let park = self.parks.get_mut(&id).expect("拖动中的胶囊");
                 let center = p.dragged_center(grab, size);
-                park.center = edge.map_or(center, |e| e.place(viewport, center, size).midpoint());
+                let bounds = self.spacing.bounds(viewport, edge);
+                park.center = edge.map_or(center, |e| e.place(bounds, center, size).midpoint());
                 park.size = size;
             }
             let center = self.parks[&id].center;
@@ -797,11 +802,12 @@ impl<M: TextMeasurer> Stage<M> {
             let last = self.last_targets[0].rect;
             let size = Size::new(last.width, last.height);
             let rect = self.dock_rect(size);
-            let center = viewport.fit_rect(rect.x, rect.y, size).midpoint();
             let edge = self.edge(Anchor::Dock);
+            let bounds = self.spacing.bounds(viewport, edge);
+            let center = bounds.fit_rect(rect.x, rect.y, size).midpoint();
             self.dock_position = if !original.taskbar()
                 && original.placement().edge == edge
-                && center.distance(original.rect(viewport, size).midpoint()) <= 0.5
+                && center.distance(original.rect(viewport, size, self.spacing).midpoint()) <= 0.5
             {
                 original
             } else {
@@ -1033,7 +1039,8 @@ impl<M: TextMeasurer> Stage<M> {
                 .map(|(_, p)| Rect::around(p.center, p.size))
                 .collect();
             size = self.parking_size(&segments, size, edge);
-            landing = clamp_parked(viewport, zone, center, size, &others, edge);
+            let bounds = self.spacing.bounds(viewport, edge);
+            landing = clamp_parked(bounds, zone, center, size, &others, edge);
             if landing.is_none() && edge.is_some() {
                 // 整条边都放不下时按自由横排重新测量；仅工作区也无处可放才归位。
                 edge = None;

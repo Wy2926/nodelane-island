@@ -442,6 +442,8 @@ pub fn apply(s: &mut Snapshot, command: &Command) {
         }
         Command::DockPosition(value) => s.environment.dock_position = *value,
         Command::Scale(value) => s.environment.scale = *value,
+        Command::EdgeMargin(value) => s.environment.spacing.edge_margin = *value,
+        Command::SegmentGap(value) => s.environment.spacing.segment_gap = *value,
         Command::MinimalThreshold(value) => s.environment.minimal_threshold = *value,
         Command::CompactWidth(id, pref) => {
             if let Some(p) = Arc::make_mut(&mut s.plugins)

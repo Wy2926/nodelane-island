@@ -722,7 +722,7 @@ fn invalid_display_edits_keep_the_policies_and_removing_just_the_keys_restores_d
     let _session = SESSION.lock().unwrap_or_else(|e| e.into_inner());
     let root = Temp::new();
     let (file, mut stage) = display_fixture(&root.0);
-    let policies = "monitor_policy = 'primary'\ndock_position = 'bottom_right'\nscale_percent = 125\nminimal_threshold_percent = 30\nreduced_motion = 'reduced'\nfullscreen_hide = false\n[shortcuts]\n'host.pause' = {binding='Ctrl+Alt+Space',enabled=false}\n";
+    let policies = "monitor_policy = 'primary'\ndock_position = 'bottom_right'\nscale_percent = 125\nedge_margin = 12\nsegment_gap = 0\nminimal_threshold_percent = 30\nreduced_motion = 'reduced'\nfullscreen_hide = false\n[shortcuts]\n'host.pause' = {binding='Ctrl+Alt+Space',enabled=false}\n";
     let settings = |priority| format!("[plugins.sample]\npriority = {priority}\n");
     let mut other = settings(40);
     fs::write(&file, format!("{policies}{other}")).unwrap();
@@ -738,7 +738,7 @@ fn invalid_display_edits_keep_the_policies_and_removing_just_the_keys_restores_d
     );
     // 冷启动时系统允许动画、偏好降低动态，首帧即应位于下右。
     let rect = stage.frame().blobs[0].contour.rect();
-    assert_eq!((rect.right(), rect.bottom()), (1912., 1072.));
+    assert_eq!((rect.right(), rect.bottom()), (1908., 1068.));
     stage.handle(Input::Foreground(Foreground::Fullscreen), now);
     let dock = stage.frame().blobs[0].id;
     stage.handle(Input::Move(stage.frame().blobs[0].contour.center), now);
@@ -773,6 +773,8 @@ fn invalid_display_edits_keep_the_policies_and_removing_just_the_keys_restores_d
             49,
         ),
         ("scale_percent = 130", "scale_percent", 44),
+        ("edge_margin = 25", "间距", 50),
+        ("segment_gap = 25", "间距", 51),
         ("dock_position = 'invalid-dock'", "invalid-dock", 45),
         (
             "minimal_threshold_percent = 33",
@@ -808,6 +810,11 @@ fn invalid_display_edits_keep_the_policies_and_removing_just_the_keys_restores_d
     fs::write(&file, &other).unwrap();
     let mut inputs = rt.until(|i| matches!(i, Input::HidePolicy(policy, _) if policy.fullscreen));
     inputs.extend(configured(47));
+    assert!(
+        inputs
+            .iter()
+            .any(|i| matches!(i, Input::Spacing(s) if *s == Default::default()))
+    );
     assert!(
         inputs
             .iter()

@@ -38,7 +38,7 @@ assert(island.theme.apply {
 | `compact_gap` | 20 | 单单元 leading 和 trailing 同时存在时的最小间距。 |
 | `slot_max_width` | 132 | 每个横排 Compact Slot 的常规宽度上限，含多单元和 Transient。Activity 可用 [`compact.max_width`](views/index.md#单元最大宽度与稳定宽度) 请求余宽。 |
 | `segment_inset` | 4 | 胶囊外缘到单元热区的内缩量。横排完整单元高、竖排完整单元宽为 `compact_height - 2 × segment_inset`。 |
-| `segment_gap` | 4 | 相邻单元热区之间的留白，含更多入口。 |
+| `segment_gap` | 4 | 相邻单元热区之间的留白，含更多入口。用户在[插件间距](../usage.md#调整停靠区)中手动选择的值优先。 |
 | `segment_min_width` | 26 | 横排完整单元的最小宽度。 |
 | `segment_padding_x`、`segment_padding_y` | 自动、1 | 横排完整单元内部每侧留白。自动值通常为 8，圆形元素贴外端盖时为 2。 |
 | `segment_slot_gap` | 6 | 一个横排完整单元内 leading 和 trailing 的最小间距。 |
@@ -50,7 +50,7 @@ assert(island.theme.apply {
 | `attachment_gap` | 6 | 锚点到展开体、侧边读数、更多首行和相邻更多行的净距；也用于以 Dock 或 Activity 为来源的 Transient。 |
 | `transient_gap` | 12 | Transient 与指针或外部屏幕矩形的净距。工作区锚点沿用自身的定位点与支点。 |
 
-省略预留量时沿用[内置窄屏预算](../design/visual-and-motion.md)。显式指定时，从本屏工作区宽度扣除一次预留量，尽量保留 `compact_min_width`，同时两端各留至少 8 DIP。设为 `0` 可用到这两条边距。预留量不改变竖排、更多列表和任务栏内的预算。
+省略预留量时沿用[内置窄屏预算](../design/visual-and-motion.md)。显式指定时，从本屏工作区宽度扣除一次预留量，尽量保留 `compact_min_width`，同时保留两端工作区边距（默认各 8 DIP）。设为 `0` 可用到这两条边距。预留量不改变竖排、更多列表和任务栏内的预算。
 
 横排单单元遇到单 Slot 根 View 的 `frame.w = "fit"` 或展开迁移时，可收窄到 `compact_height`。Activity 显式设置 `compact.max_width` 时以该值替代常规上限，下限取 `compact_height`。多单元先回收额外宽度，再按用户设置触发精简。只有可见且能节省主轴长度的 Minimal 才参与精简。横排用宽度、竖排用高度计算节省量，另一轴受胶囊内框限制。更多列表由宿主统一排版，插件的 `compact.max_width` 只影响面板外的 Compact。
 
@@ -82,6 +82,6 @@ S 只有居中的顶行。从宿主 0.4.16 起，`layout.s.header_height = 0` �
 
 布局会随主题替换、停靠方向和显示器变化重新计算。工作区、屏幕边距、任务栏实测空隙、停放避让和来源侧可用空间仍然生效。矮屏上，沿用内置高度的常驻展开体会优先保留最小分栏高度，可能遮住锚点；主题指定档位高度后按锚点一侧的剩余空间压缩。尺寸过大时宿主会收窄、折叠或裁剪内容；过大的内边距可能耗尽整个 Slot。调整主题不会改写 View 自身的 `frame`、`padding`、栈间距或已保存的停放位置。静态图像滤镜仍按插件发布时的设计尺寸计算。
 
-工作区停放要求胶囊在四边各留 8 DIP 后仍能容纳当前主题的厚度和最小长度。拖动预览可以缩小，松手时无处停放则归回 Dock。若已保存的停放位置因主题或工作区变化而放不下，分组暂回 Dock，空间恢复后重试原位置。
+工作区扣除边距后须能容纳当前主题的胶囊厚度和最小长度。贴边时使用用户设置的吸附边距，自由停放时四边各留 8 DIP。拖动预览可以缩小，松手时无处停放则归回 Dock。若已保存的停放位置因主题或工作区变化而放不下，分组暂回 Dock，空间恢复后重试原位置。
 
 附着净距只改变位置。增大净距可能使液桥断开，空隙中的透明像素不产生新的单击热区。

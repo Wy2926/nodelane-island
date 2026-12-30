@@ -3,8 +3,8 @@ use super::Runtime;
 use crate::config_writer::ConfigEdit;
 use anyhow::{Context, Result, bail, ensure};
 use island_core::{
-    AutoHideDelay, DockPosition, HotkeyConfig, IslandScale, MinimalThreshold, MonitorPolicy,
-    ReducedMotionPolicy,
+    AutoHideDelay, DockPosition, Gap, HotkeyConfig, IslandScale, MinimalThreshold, MonitorPolicy,
+    ReducedMotionPolicy, Spacing,
     activity::{ChannelId, ChannelPolicy, CompactOverride, InterruptionLevel, Residency},
     hotkey::Bindings,
     prefs::{
@@ -494,6 +494,20 @@ impl Runtime {
     pub(super) fn scale(&self, scale: IslandScale) -> Result<()> {
         let value = scale.percent().map(Value::from);
         let edit = ConfigEdit::new(&["scale_percent"], None, value.as_ref());
+        self.submit(vec![edit])
+    }
+
+    pub(super) fn edge_margin(&self, margin: Gap) -> Result<()> {
+        self.submit(vec![edit(
+            &["edge_margin"],
+            Spacing::default().edge_margin.dip(),
+            margin.dip(),
+        )])
+    }
+
+    pub(super) fn segment_gap(&self, gap: Option<Gap>) -> Result<()> {
+        let value = gap.map(|g| Value::from(g.dip()));
+        let edit = ConfigEdit::new(&["segment_gap"], None, value.as_ref());
         self.submit(vec![edit])
     }
 

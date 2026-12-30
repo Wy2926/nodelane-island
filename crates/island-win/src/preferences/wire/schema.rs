@@ -1,7 +1,7 @@
 use super::{Down, Input, Output, Up, Wire, put_bytes};
 use island_core::{
-    AutoHideDelay, DockPosition, Hotkey, HotkeyConfig, IslandScale, MinimalThreshold,
-    MonitorPolicy, ReducedMotionPolicy,
+    AutoHideDelay, DockPosition, Gap, Hotkey, HotkeyConfig, IslandScale, MinimalThreshold,
+    MonitorPolicy, ReducedMotionPolicy, Spacing,
     activity::*,
     arbiter::{ChannelOverride, PluginPolicy},
     clock::ProgressBinding,
@@ -140,7 +140,9 @@ variants!(
     Theme(choice),
     PumpStats(enabled),
     OpenActivity(id),
-    CompactWidth(id, value)
+    CompactWidth(id, value),
+    EdgeMargin(value),
+    SegmentGap(value)
 );
 variants!(Open, Config, Logs, State, Source(path), PluginDirectory(id));
 variants!(
@@ -174,6 +176,7 @@ record!(
 );
 record!(Session, plugin, id, page, error);
 record!(MonitorInfo, id, name, primary);
+record!(Spacing, edge_margin, segment_gap);
 variants!(ThemeChoice, Auto, Builtin, Plugin(id));
 variants!(ThemeStatus, Unavailable, Candidate, Active);
 record!(
@@ -185,6 +188,7 @@ record!(
     theme,
     dock_position,
     scale,
+    spacing,
     minimal_threshold,
     auto_hide_dock,
     auto_hide_delay,
@@ -1128,6 +1132,15 @@ impl Wire for IslandScale {
     }
     fn get(input: &mut Input<'_>) -> Option<Self> {
         Option::<u8>::get(input)?.map_or(Some(Self::default()), Self::fixed)
+    }
+}
+
+impl Wire for Gap {
+    fn put(&self, out: &mut Output) {
+        self.dip().put(out);
+    }
+    fn get(input: &mut Input<'_>) -> Option<Self> {
+        Self::from_dip(u8::get(input)?)
     }
 }
 

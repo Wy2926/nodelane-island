@@ -11,7 +11,7 @@ pub use config::{
     dock_position_to_toml, monitor_policy_to_toml,
 };
 use island_core::{
-    AutoHideDelay, DockPosition, IslandScale, MinimalThreshold, MonitorPolicy,
+    AutoHideDelay, DockPosition, IslandScale, MinimalThreshold, MonitorPolicy, Spacing,
     arbiter::PluginPolicy,
     hotkey::Bindings,
     prefs::{PluginIcon, SettingValue, SettingsSchema, window::ThemeChoice},
@@ -98,6 +98,7 @@ pub struct Discovery {
     pub theme: ThemeChoice,
     pub dock_position: DockPosition,
     pub scale: IslandScale,
+    pub spacing: Spacing,
     pub minimal_threshold: MinimalThreshold,
     pub reduced_motion: ReducedMotionPolicy,
     pub hide_policy: HidePolicy,
@@ -318,6 +319,10 @@ pub(crate) fn discover_watching(
         monitor_policy: config.monitor_policy,
         dock_position: config.dock_position,
         scale: config.scale,
+        spacing: Spacing {
+            edge_margin: config.edge_margin.unwrap_or(Spacing::default().edge_margin),
+            segment_gap: config.segment_gap,
+        },
         minimal_threshold: config.minimal_threshold,
         reduced_motion: config.reduced_motion,
         hotkey: config

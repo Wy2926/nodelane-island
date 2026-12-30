@@ -1,6 +1,6 @@
 use super::*;
 use island_core::{
-    DockEdge, DockPosition, MinimalThreshold,
+    DockEdge, DockPosition, Gap, MinimalThreshold, Spacing,
     activity::Presentation,
     geometry::Taskbar,
     stage::{HidePolicy, MenuAction, NavigationKey},
@@ -1388,6 +1388,43 @@ fn fast_tear_out_does_not_reuse_the_source_bridge_and_avoids_dock_along_the_edge
     h.input(Input::DockPosition(DockPosition::TopCenter));
     h.ticks(180);
     near(h.center(parked).y, work.midpoint().y);
+}
+
+#[test]
+fn spacing_reflows_snapped_groups_and_follows_the_theme_on_reset() {
+    let mut h = Host::new(false);
+    let work = viewport().work;
+    let mut theme = island_core::theme::Theme::default();
+    theme.layout.capsule.segment_gap = 7.5;
+    h.input(Input::Theme(Some(theme.into())));
+    h.input(Input::DockPosition(DockPosition::BottomRight));
+    h.upsert(snapshot("a", 3));
+    h.upsert(snapshot("b", 2));
+    h.input(Input::Spacing(Spacing {
+        edge_margin: Gap::from_dip(0).unwrap(),
+        segment_gap: Gap::from_dip(16),
+    }));
+    drop_activity(&mut h, "park", Point::new(work.x + 10., work.midpoint().y));
+    let dock = h.blob(&DOCK).contour.rect();
+    near(dock.right(), work.right());
+    near(dock.bottom(), work.bottom());
+    near(h.detached().next().unwrap().contour.rect().x, work.x);
+    near(h.segment("b").rect.x - h.segment("a").rect.right(), 16.);
+
+    h.input(Input::DockPosition(DockPosition::RightCenter));
+    h.input(Input::Spacing(Spacing {
+        edge_margin: Gap::from_dip(24).unwrap(),
+        segment_gap: Gap::from_dip(0),
+    }));
+    h.ticks(180);
+    near(h.blob(&DOCK).contour.rect().right(), work.right() - 24.);
+    near(h.detached().next().unwrap().contour.rect().x, work.x + 24.);
+    near(h.segment("b").rect.y, h.segment("a").rect.bottom());
+    h.input(Input::Spacing(Spacing::default()));
+    h.ticks(180);
+    near(h.blob(&DOCK).contour.rect().right(), work.right() - 8.);
+    near(h.segment("b").rect.y - h.segment("a").rect.bottom(), 7.5);
+    assert_eq!(h.ticks(10), 0);
 }
 
 #[test]

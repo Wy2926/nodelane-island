@@ -291,6 +291,7 @@ impl Window {
         environment.theme = globals.theme;
         environment.dock_position = globals.dock_position;
         environment.scale = globals.scale;
+        environment.spacing = globals.spacing;
         environment.minimal_threshold = globals.minimal_threshold;
         environment.auto_hide_dock = globals.auto_hide_dock;
         environment.auto_hide_delay = globals.auto_hide_delay;

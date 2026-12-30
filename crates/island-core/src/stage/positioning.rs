@@ -83,7 +83,7 @@ impl<M: TextMeasurer> Stage<M> {
                 // 使用宿主实际排好的原位，不回传策略位移或飞行中的插值坐标。
                 let dragging = p.flight == Flight::Drag;
                 let center = if dragging {
-                    v.parked(placement, p.size)
+                    v.parked(placement, p.size, self.spacing.bounds(v, placement.edge))
                 } else {
                     p.center
                 };
@@ -123,7 +123,7 @@ impl<M: TextMeasurer> Stage<M> {
         let near = can_hide
             && self
                 .cursor
-                .is_some_and(|p| home.outset(crate::TOP_MARGIN).contains(p.x, p.y));
+                .is_some_and(|p| home.outset(self.spacing.margin(edge)).contains(p.x, p.y));
         Some(PositionTarget {
             id,
             home: local(home),
@@ -203,7 +203,7 @@ impl<M: TextMeasurer> Stage<M> {
                 self.anchor_viewport(Anchor::Detached(GroupId(ctx.id)))
             };
             let moved = points.iter().find(|(id, _)| *id == ctx.id).map(|(_, p)| {
-                v.fit_rect(
+                v.inset_work().fit_rect(
                     v.monitor.x + p.x,
                     v.monitor.y + p.y,
                     Size::new(ctx.home.width, ctx.home.height),

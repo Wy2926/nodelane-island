@@ -38,7 +38,7 @@ use crate::{
     content::{Content, ContentPlan, DrawCommand},
     geometry::{
         BLEED, BRIDGE_GAP, Contour, DROP_MARGIN, DockEdge, DockPosition, MIN_COMPACT, Point,
-        Taskbar, Viewport, contour_gap, rounding_error, smoothstep,
+        Spacing, Taskbar, Viewport, contour_gap, rounding_error, smoothstep,
     },
     layout::{self, CompactKind, Layout, NodeId, Paint, TextMeasurer, ViewPath},
     motion::{BoxMotion, Expansion, Motion},
@@ -195,6 +195,7 @@ pub enum Input {
     MonitorPolicy(MonitorPolicy),
     DockPosition(DockPosition),
     Scale(IslandScale),
+    Spacing(Spacing),
     MinimalThreshold(MinimalThreshold),
     /// Registration is owned by the window host.
     Hotkeys(crate::hotkey::Bindings),
@@ -519,6 +520,7 @@ pub struct Stage<M> {
     taskbars: Vec<Taskbar>,
     top_bars: Vec<Rect>,
     positioning: positioning::Positioning,
+    spacing: Spacing,
     minimal_threshold: MinimalThreshold,
     /// 主屏在首位。只有 Dock 使用 viewport；各工作区共享互不重叠的桌面 DIP 坐标。
     monitors: Vec<(u32, Viewport)>,
@@ -613,6 +615,7 @@ impl<M: TextMeasurer> Stage<M> {
             taskbars: Vec::new(),
             top_bars: Vec::new(),
             positioning: Default::default(),
+            spacing: Spacing::default(),
             minimal_threshold: MinimalThreshold::default(),
             monitors: Vec::new(),
             arbiter: Arbiter::default(),
@@ -1192,6 +1195,13 @@ impl<M: TextMeasurer> Stage<M> {
                 if taskbar || self.reduced || self.concealed() || !visible {
                     self.snap_to_viewport(Some(Anchor::Dock));
                     self.dirty = pending || visible || self.frame.clusters.iter().any(|c| c.dirty);
+                }
+            }
+            Input::Spacing(spacing) => {
+                if self.spacing != spacing {
+                    self.spacing = spacing;
+                    self.reset_positions();
+                    self.sync_parking();
                 }
             }
             Input::MinimalThreshold(threshold) => {
@@ -1910,6 +1920,7 @@ impl<M: TextMeasurer> Stage<M> {
                             dock_viewport,
                             blob.contour,
                             b.taskbar_slot,
+                            self.spacing,
                         );
                         dock_bounds
                     } else {

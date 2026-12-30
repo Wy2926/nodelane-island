@@ -4,7 +4,7 @@ use super::{
     setting_from_toml, setting_to_toml,
 };
 use island_core::{
-    AutoHideDelay, DockPosition, HotkeyConfig, IslandScale, MinimalThreshold, MonitorPolicy,
+    AutoHideDelay, DockPosition, Gap, HotkeyConfig, IslandScale, MinimalThreshold, MonitorPolicy,
     activity::{
         ChannelPolicy, CompactMode, CompactOverride, HOST_ALERT_CHANNEL, InterruptionLevel,
         Residency,
@@ -45,6 +45,10 @@ pub(super) struct Config {
     pub dock_position: DockPosition,
     #[serde(default, rename = "scale_percent", deserialize_with = "fixed_scale")]
     pub scale: IslandScale,
+    #[serde(default, deserialize_with = "gap")]
+    pub edge_margin: Option<Gap>,
+    #[serde(default, deserialize_with = "gap")]
+    pub segment_gap: Option<Gap>,
     #[serde(
         default,
         rename = "minimal_threshold_percent",
@@ -204,6 +208,12 @@ fn auto_hide_delay<'de, D: serde::Deserializer<'de>>(input: D) -> Result<AutoHid
 fn fixed_scale<'de, D: serde::Deserializer<'de>>(input: D) -> Result<IslandScale, D::Error> {
     IslandScale::fixed(u8::deserialize(input)?)
         .ok_or_else(|| serde::de::Error::custom("scale_percent 应为 75 到 250 之间的 25 的倍数"))
+}
+
+fn gap<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Gap>, D::Error> {
+    Gap::from_dip(u8::deserialize(input)?)
+        .map(Some)
+        .ok_or_else(|| serde::de::Error::custom(format!("间距应为 0 到 {} 之间的整数", Gap::MAX)))
 }
 
 fn minimal_threshold<'de, D: serde::Deserializer<'de>>(

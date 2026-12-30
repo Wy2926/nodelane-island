@@ -153,7 +153,7 @@ impl<M: TextMeasurer> Stage<M> {
         viewport: Viewport,
         size: Size,
     ) -> Rect {
-        let mut rect = position.rect(viewport, size);
+        let mut rect = position.rect(viewport, size, self.spacing);
         if self.on_top_bar(position, viewport) {
             rect.y = viewport.monitor.y;
         }
@@ -192,11 +192,9 @@ impl<M: TextMeasurer> Stage<M> {
         } else {
             Size::new(width, height)
         };
-        let bounds = self.taskbar_slot().unwrap_or_else(|| {
-            self.anchor_viewport(Anchor::Dock)
-                .work
-                .outset(-crate::TOP_MARGIN)
-        });
+        let bounds = self
+            .taskbar_slot()
+            .unwrap_or_else(|| self.anchor_bounds(Anchor::Dock));
         Size::new(
             size.width.min(bounds.width.max(1.)),
             size.height.min(bounds.height.max(1.)),
@@ -221,6 +219,15 @@ impl<M: TextMeasurer> Stage<M> {
 
     pub fn vertical(&self, anchor: Anchor) -> bool {
         self.edge(anchor).is_some_and(DockEdge::vertical)
+    }
+
+    pub(super) fn anchor_bounds(&self, anchor: Anchor) -> Rect {
+        let v = self.anchor_viewport(anchor);
+        if self.anchor_taskbar(anchor).is_some() {
+            v.inset_work()
+        } else {
+            self.spacing.bounds(v, self.edge(anchor))
+        }
     }
 
     pub fn monitor_at(&self, p: Point) -> (Option<u32>, Viewport) {
@@ -591,11 +598,12 @@ impl<M: TextMeasurer> Stage<M> {
             if let Some((side, r)) = slot {
                 park.center = side.in_slot(r, size).midpoint();
             } else {
-                let wanted = viewport.parked(placement, size);
+                let bounds = self.spacing.bounds(viewport, placement.edge);
+                let wanted = viewport.parked(placement, size, bounds);
                 // 仅原位且仍可停放的胶囊继续占位。被挤开的分组每次重排都从原落点重试。
                 if park.size != size
                     || park.center.distance(wanted) > crate::SpringLimits::DIP.displacement
-                    || clamp_parked(viewport, zone, park.center, size, &resting, placement.edge)
+                    || clamp_parked(bounds, zone, park.center, size, &resting, placement.edge)
                         != Some(park.center)
                 {
                     changed.push((key, viewport, placement, wanted, size));
@@ -606,7 +614,8 @@ impl<M: TextMeasurer> Stage<M> {
             resting.push(Rect::around(park.center, size));
         }
         for (key, viewport, p, wanted, size) in changed {
-            let mut center = clamp_parked(viewport, zone, wanted, size, &resting, p.edge);
+            let bounds = self.spacing.bounds(viewport, p.edge);
+            let mut center = clamp_parked(bounds, zone, wanted, size, &resting, p.edge);
             if center.is_none() && p.taskbar {
                 // 底边已满则退到工作区；整屏无解也要保留捕获，松手后再归位。
                 center = clamp_outside(viewport, zone, wanted, size, &resting);

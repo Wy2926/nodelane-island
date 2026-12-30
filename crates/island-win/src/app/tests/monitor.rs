@@ -68,6 +68,14 @@ fn mailbox_switches_the_background_mouse_registration_and_drops_it_on_exit() -> 
 
 // 在同一物理扫描行核对 GPU 与输入窗口的中心和宽度。
 fn check_widths(app: &App, expected: &[(POINT, usize)]) -> Result<crate::Pixels, Error> {
+    // 工作区为奇数宽时，两个端点都可能正好落在像素中心。
+    check_scanlines(app, expected.iter().map(|&(p, w)| (p, w, w - 1..=w + 1)))
+}
+
+fn check_scanlines(
+    app: &App,
+    expected: impl IntoIterator<Item = (POINT, usize, std::ops::RangeInclusive<usize>)>,
+) -> Result<crate::Pixels, Error> {
     let (rect, work) = app.window_bounds();
     let d = Display {
         rect,
@@ -77,7 +85,7 @@ fn check_widths(app: &App, expected: &[(POINT, usize)]) -> Result<crate::Pixels,
     let image = app.renderer.as_ref().unwrap().capture(d.extent())?;
     let region = OwnedRegion::from_window(app.input_window.0);
     let (pixels, _) = image.bgra.as_chunks::<4>();
-    for &(center, width) in expected {
+    for (center, width, hit_width) in expected {
         let row = (center.y - rect.top - image.top) as usize;
         let line = pixels.chunks_exact(image.width as usize).nth(row).unwrap();
         assert_eq!(line[(center.x - rect.left - image.left) as usize][3], 255);
@@ -91,8 +99,7 @@ fn check_widths(app: &App, expected: &[(POINT, usize)]) -> Result<crate::Pixels,
         let hits = (work.left..work.right)
             .filter(|&x| region.contains(POINT { x, ..center }, d))
             .count();
-        // 工作区为奇数宽时，两个端点都可能正好落在像素中心。
-        assert!(hits.abs_diff(width) <= 1);
+        assert!(hit_width.contains(&hits), "{hits} not in {hit_width:?}");
     }
     assert!(!app.needs_clock());
     Ok(image)
@@ -364,7 +371,7 @@ fn mixed_dpi_parking_keeps_gpu_and_hwnd_hits_on_the_drop_screen() -> Result<(), 
     app.apply_layout(main, primary, Some(desktop), now)?;
     app.stage.handle(activity("park", 1), now);
     settle(&mut app.stage, &mut now);
-    let down = primary.screen(app.stage.frame().blobs[0].contour.center);
+    let down = primary.screen(dock_center(&app, owner("park")));
     let drop = POINT { x: -450, y: 390 };
     for (msg, point) in [
         (WM_LBUTTONDOWN, down),
@@ -765,28 +772,20 @@ fn top_bar_extends_input_region_to_monitor_top_and_leaves_bar_sides_passthrough(
     settle(&mut app.stage, &mut now);
     app.draw(false, now)?;
 
-    // Compact (168 x 34 DIP at 150% = 252 x 51 px) sits flush at y = 0..51 px.
-    // Verify both the capsule centerline (y = 25 px -> 252 px) and a scanline inside
-    // the 0..36 px top bar (y = 18 px -> 250 px along the rounded endcap).
-    check_widths(
+    // 正文 168、间距 4、常驻入口 26 DIP，150% 下轮廓为 297 × 51 px。
+    // 两侧各有一个边缘像素可命中，但并非完全不透明。
+    check_scanlines(
         &app,
-        &[
-            (POINT { x: 600, y: 25 }, 252),
-            (POINT { x: 600, y: 18 }, 250),
+        [
+            (POINT { x: 600, y: 25 }, 296, 298..=298),
+            (POINT { x: 600, y: 18 }, 294, 296..=296),
         ],
     )?;
 
     // Dragging a Detached Blob against the top edge must never leak HRGN pixels into 0..36 px.
     app.stage.handle(activity("detached", 1), now);
     settle(&mut app.stage, &mut now);
-    let grab = primary.screen(
-        app.stage
-            .segments(&BlobId::Anchor(island_core::scene::Anchor::Dock))
-            .last()
-            .unwrap()
-            .rect
-            .midpoint(),
-    );
+    let grab = primary.screen(dock_center(&app, owner("detached")));
     let near_top = POINT { x: 200, y: 10 };
     app.pointer_message(&mouse_screen(&app, WM_LBUTTONDOWN, grab), now)?;
     app.pointer_message(&mouse_screen(&app, WM_MOUSEMOVE, near_top), now)?;

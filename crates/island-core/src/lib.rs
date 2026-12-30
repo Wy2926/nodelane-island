@@ -20,7 +20,7 @@ pub mod theme;
 pub mod view;
 
 pub use content::DrawCommand;
-pub use geometry::{Blob, DockEdge, DockPosition, TOP_MARGIN};
+pub use geometry::{Blob, DockEdge, DockPosition, Gap, Spacing, TOP_MARGIN};
 pub use hotkey::{Hotkey, HotkeyConfig};
 pub use layout::TextMeasurer;
 pub use spring::{Limits as SpringLimits, Spring, SpringPreset};

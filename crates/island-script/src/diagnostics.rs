@@ -6,6 +6,7 @@ use crate::{
 };
 use island_core::{
     AutoHideDelay, DockPosition, IslandScale, MinimalThreshold, MonitorPolicy, ReducedMotionPolicy,
+    Spacing,
     activity::{DetachedGroup, HostCommand, Residency},
     hotkey::{Bindings, CommandTarget, CommandTargets},
     prefs::{
@@ -102,6 +103,7 @@ pub struct GlobalPreferences {
     pub theme: ThemeChoice,
     pub dock_position: DockPosition,
     pub scale: IslandScale,
+    pub spacing: Spacing,
     pub minimal_threshold: MinimalThreshold,
     pub reduced_motion: ReducedMotionPolicy,
     pub hide_policy: island_core::stage::HidePolicy,
@@ -403,6 +405,7 @@ impl Diagnostics {
             theme: found.theme.clone(),
             dock_position: found.dock_position,
             scale: found.scale,
+            spacing: found.spacing,
             minimal_threshold: found.minimal_threshold,
             reduced_motion: found.reduced_motion,
             hide_policy: found.hide_policy.clone(),

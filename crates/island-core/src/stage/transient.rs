@@ -100,9 +100,10 @@ impl Pin {
         }
         let center = r.midpoint();
         let gap = self.gap(c);
+        let bounds = viewport.inset_work();
         if self.side {
             let left = center.x < work.midpoint().x;
-            return viewport.side_rect(r, center.y, size, left, false, gap);
+            return bounds.side_rect(r, center.y, size, left, false, gap);
         }
         let below = work.bottom() - r.bottom();
         // 各档可独立指定高度，XL 不一定最高。胶囊和展开体须始终从同一侧长出。
@@ -125,7 +126,7 @@ impl Pin {
         } else {
             r.bottom() + gap
         };
-        viewport.fit_rect(center.x - size.width * 0.5, y, size)
+        bounds.fit_rect(center.x - size.width * 0.5, y, size)
     }
 }
 

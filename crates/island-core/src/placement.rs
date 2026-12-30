@@ -1,6 +1,6 @@
 //! Minimum-displacement projection of a Compact capsule's center (§2.6).
 use crate::{
-    geometry::{DockEdge, Point, TOP_MARGIN, Viewport},
+    geometry::{DockEdge, Point, Viewport},
     view::{Rect, Size},
 };
 
@@ -179,11 +179,12 @@ pub fn clamp_outside(
     size: Size,
     stationary: &[Rect],
 ) -> Option<Point> {
-    clamp_parked(viewport, dock_zone, wanted, size, stationary, None)
+    let bounds = viewport.inset_work();
+    clamp_parked(bounds, dock_zone, wanted, size, stationary, None)
 }
 
 pub(crate) fn clamp_parked(
-    viewport: Viewport,
+    work: Rect,
     dock_zone: Rect,
     wanted: Point,
     size: Size,
@@ -192,7 +193,6 @@ pub(crate) fn clamp_parked(
 ) -> Option<Point> {
     let half_x = size.width * 0.5;
     let half_y = size.height * 0.5;
-    let work = viewport.work.outset(-TOP_MARGIN);
     let mut allowed = Rect::new(
         work.x + half_x,
         work.y + half_y,

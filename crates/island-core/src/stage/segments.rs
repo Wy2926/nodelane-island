@@ -276,9 +276,9 @@ impl<M: TextMeasurer> Stage<M> {
         let edge = self.edge(anchor);
         let side = edge.is_some_and(DockEdge::vertical);
         let c = self.metrics();
-        let available = |span: f32| (span - 2. * crate::TOP_MARGIN).max(1.);
+        let bounds = self.spacing.bounds(viewport, edge);
         let (span, limit, cross) = if side {
-            (work.height, available(work.height), available(work.width))
+            (work.height, bounds.height.max(1.), bounds.width.max(1.))
         } else if let Some((_, slot)) = self.anchor_taskbar(anchor) {
             (work.width, slot.width, slot.height)
         } else {
@@ -292,8 +292,8 @@ impl<M: TextMeasurer> Stage<M> {
                     .map_or(viewport.detached_limit(), |r| work.width - r),
                 Anchor::More(..) => unreachable!("更多行单独排版"),
             };
-            let limit = limit.max(c.minimum().width).min(available(work.width));
-            (work.width, limit, available(work.height))
+            let limit = limit.max(c.minimum().width).min(bounds.width.max(1.));
+            (work.width, limit, bounds.height.max(1.))
         };
         let threshold = self
             .minimal_threshold

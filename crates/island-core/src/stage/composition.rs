@@ -44,7 +44,11 @@ impl Target {
 
 impl<M: TextMeasurer> Stage<M> {
     pub(super) fn metrics(&self) -> CapsuleMetrics {
-        LayoutMetrics::get(self.theme.as_deref()).capsule
+        let mut metrics = LayoutMetrics::get(self.theme.as_deref()).capsule;
+        if let Some(gap) = self.spacing.segment_gap {
+            metrics.segment_gap = f32::from(gap.dip());
+        }
+        metrics
     }
 
     fn expanded_limits(&self, owner: &Owner, tier: ExpandedSize) -> Size {
@@ -64,7 +68,7 @@ impl<M: TextMeasurer> Stage<M> {
             .find_map(|(a, o)| (o == owner).then_some(a))
             .expect("展开内容有对应锚点");
         let viewport = self.anchor_viewport(anchor);
-        let work = viewport.work;
+        let bounds = self.anchor_bounds(anchor);
         // 档位另扣 32 DIP 屏幕留白；按锚点实际厚度给展开方向留位。
         let c = self.metrics();
         let mut thickness = if self.arbiter.decision().members(anchor).is_empty() {
@@ -77,9 +81,9 @@ impl<M: TextMeasurer> Stage<M> {
         }
         let reserve = thickness + c.attachment_gap;
         let (width, height) = if self.vertical(anchor) {
-            (work.width + 16. - reserve, work.height - 16.)
+            (bounds.width + 32. - reserve, bounds.height)
         } else {
-            (work.width + 16., work.height - 16. - reserve)
+            (bounds.width + 32., bounds.height - reserve)
         };
         // 内置档位在矮屏优先保留正文，可以遮住锚点；主题自定高度时按实际剩余空间压缩。
         let minimum = if LayoutMetrics::get(self.theme.as_deref())
@@ -471,7 +475,9 @@ impl<M: TextMeasurer> Stage<M> {
                 && taskbar.is_none()
                 && let Some(offset) = park.map_or(self.positioning.temporary, |p| p.temporary)
             {
-                rect = viewport.fit_rect(rect.x + offset.x, rect.y + offset.y, size);
+                rect = viewport
+                    .inset_work()
+                    .fit_rect(rect.x + offset.x, rect.y + offset.y, size);
             }
             if !moving && raised && taskbar.is_some() {
                 // 高任务栏或 Idle 的上留白可能超过液桥连接上限，展开期间将锚点靠向工作区。
@@ -508,10 +514,11 @@ impl<M: TextMeasurer> Stage<M> {
                     let layout = self.layout(owner, Form::Expanded(*tier), None);
                     let size = layout.size;
                     let radius = layout.radius;
+                    let bounds = self.anchor_bounds(a);
                     let rect = if side {
-                        viewport.side_rect(rect, origin.midpoint().y, size, left, absorbed, gap)
+                        bounds.side_rect(rect, origin.midpoint().y, size, left, absorbed, gap)
                     } else {
-                        viewport.attached_rect_with_gap(rect, cx, size, absorbed, gap)
+                        viewport.attached_rect_with_gap(rect, cx, size, absorbed, gap, bounds)
                     };
                     Target {
                         id: BlobId::Expanded(a),
@@ -625,11 +632,11 @@ impl<M: TextMeasurer> Stage<M> {
                 anchor.midpoint().y + segment.rect.midpoint().y,
             )
         };
-        let viewport = self.anchor_viewport(a);
+        let bounds = self.anchor_bounds(a);
         let c = self.metrics();
-        let limit = (viewport.work.width - 16. - anchor.width - c.attachment_gap).max(1.);
+        let limit = (bounds.width - anchor.width - c.attachment_gap).max(1.);
         let form = Form::compact(CompactKind::Single, limit);
-        let horizontal = c.constrained(limit, (viewport.work.height - 16.).max(1.), false);
+        let horizontal = c.constrained(limit, bounds.height.max(1.), false);
         let layout = self.layout_for(&owner, form, None, &horizontal);
         if !layout.has_elements() {
             return None;
@@ -660,7 +667,7 @@ impl<M: TextMeasurer> Stage<M> {
             ));
         }
         let size = layout.size;
-        let rect = viewport.side_rect(
+        let rect = bounds.side_rect(
             anchor,
             cy,
             size,
