@@ -103,6 +103,22 @@ low = { kind = "alert", label = "配额不足", level = "banner", sound = "plugi
 
 宿主自动为每个已发布的 Activity 提供展开或收起入口。需要自定义操作时，在同一块注释内增加可选的 `==Commands==` TOML 段。见[快捷命令与完整示例](commands.md)。用户在偏好窗口分配组合键。
 
+## Services
+
+在 `==/IslandPlugin==` 后、同一个块注释内加可选的 TOML 段，说明本插件可能提供哪些服务。插件从未启动或已经停用时也能读取声明。下面两个入口使用作者自定的同一协议，第三个入口只约定名称。
+
+```toml
+==Services==
+main = { protocol = "example.document/1" }
+preview = { protocol = "example.document/1" }
+raw = {}
+==/Services==
+```
+
+每个插件最多声明 64 个入口。入口名区分大小写，由 1–64 个 ASCII 字母、数字、下划线或连字符组成，同一入口只写一次。唯一可选字段 `protocol` 是 1–256 字节的 UTF-8 字符串，不能含控制字符或首尾空白。宿主仅精确匹配标识，版本含义和兼容规则由作者约定。
+
+声明不会启动插件或创建通信入口。实际可用性取决于运行时登记。本功能尚未发布，保留 `@api 1`。发布插件时使用支持该段的 CLI，并将 `@min_host` 设为支持该段的宿主版本。旧宿主遇到未知 Header 段会拒绝加载。
+
 ## 用户覆盖
 
 宿主合并 `config.toml`。例如用户可单独关闭常驻显示、保留提醒并提高阈值：

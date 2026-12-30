@@ -41,6 +41,28 @@ pub struct PluginCommand {
     pub description: Option<Arc<str>>,
 }
 
+/// 作者自愿列出的服务入口。只有本代运行时的登记才可以接收请求。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServiceDeclaration {
+    pub entry: Arc<str>,
+    pub protocol: Option<Arc<str>>,
+}
+
+impl ServiceDeclaration {
+    pub(crate) const LIMIT: usize = 64;
+
+    pub(crate) fn valid_entry(name: &str) -> bool {
+        (1..=64).contains(&name.len())
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    }
+
+    pub(crate) fn valid_protocol(name: &str) -> bool {
+        (1..=256).contains(&name.len()) && name.trim() == name && !name.contains(char::is_control)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PluginSpec {
     pub id: String,
@@ -61,6 +83,7 @@ pub struct PluginSpec {
     pub source_url: Option<String>,
     pub schema: SettingsSchema,
     pub commands: Arc<[PluginCommand]>,
+    pub services: Arc<[ServiceDeclaration]>,
     pub settings_diagnostics: Vec<OverrideDiagnostic>,
     id_line: usize,
     /// Absolute path of the single file or directory plugin's init.lua.

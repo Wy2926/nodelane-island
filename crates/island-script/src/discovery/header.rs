@@ -1,4 +1,4 @@
-use super::{PluginCommand, PluginSpec, ReadError, config, schema};
+use super::{PluginCommand, PluginSpec, ReadError, ServiceDeclaration, config, schema};
 use island_core::{
     activity::HOST_ALERT_CHANNEL,
     arbiter::PluginPolicy,
@@ -119,6 +119,7 @@ pub(super) fn parse(
     let mut channels = None;
     let mut sound_section = None;
     let mut commands = None;
+    let mut service_section = None;
     while let Some((n, line)) = lines.next() {
         match line.trim() {
             "" => {}
@@ -133,6 +134,9 @@ pub(super) fn parse(
             }
             "==Commands==" if commands.is_none() => {
                 commands = Some(lines.section(n, "==/Commands==")?)
+            }
+            "==Services==" if service_section.is_none() => {
+                service_section = Some(lines.section(n, "==/Services==")?)
             }
             other => {
                 return Err(ReadError::at(
@@ -223,11 +227,41 @@ pub(super) fn parse(
             });
         }
     }
+    let mut services = Vec::new();
+    if let Some(section) = service_section {
+        for (entry, item) in section.doc.iter() {
+            let d = section.declaration(entry, item)?;
+            if services.len() == ServiceDeclaration::LIMIT {
+                return Err(ReadError::at(d.line, "每个插件最多声明 64 个服务入口"));
+            }
+            if !ServiceDeclaration::valid_entry(entry) {
+                return Err(ReadError::at(
+                    d.line,
+                    "服务入口应为 1–64 个 ASCII 字母、数字、下划线或连字符",
+                ));
+            }
+            d.check_fields(&["protocol"], &[])?;
+            let protocol = d.optional::<String>("protocol")?;
+            if let Some(name) = &protocol
+                && !ServiceDeclaration::valid_protocol(name)
+            {
+                return Err(d.error(
+                    "protocol",
+                    "协议标识须为 1–256 字节，不能有首尾空白或控制字符",
+                ));
+            }
+            services.push(ServiceDeclaration {
+                entry: entry.into(),
+                protocol: protocol.map(Into::into),
+            });
+        }
+    }
     Ok(PluginSpec {
         id: id.to_owned(),
         origin,
         storage_dir: Default::default(),
         commands: declarations.into(),
+        services: services.into(),
         id_line,
         policy: PluginPolicy {
             name: Some(name.as_str().into()),

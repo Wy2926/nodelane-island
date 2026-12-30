@@ -77,6 +77,28 @@ fn single_file_plugins_are_reproducible_and_install_only_init_lua() {
 }
 
 #[test]
+fn offline_services_survive_package_verification_and_extraction() {
+    let f = Fixture::new();
+    let input = f.dir.join("demo.lua");
+    let script = SOURCE.replace(
+        "==/IslandPlugin==",
+        "==/IslandPlugin==\n==Services==\nmain = { protocol = 'org.example/1' }\n==/Services==",
+    );
+    fs::write(&input, script).unwrap();
+    let bytes = pack(&input, &SEED, no_fetch).unwrap();
+    let verified = verify_package(&bytes).unwrap();
+    let dest = f.dir.join("plugins/demo");
+    fs::create_dir(&dest).unwrap();
+    extract(&bytes, &verified, &dest).unwrap();
+    let plugin = discover(&f.dir).unwrap().plugins.remove(0);
+    assert_eq!(&*plugin.services[0].entry, "main");
+    assert_eq!(
+        plugin.services[0].protocol.as_deref(),
+        Some("org.example/1")
+    );
+}
+
+#[test]
 fn directory_metadata_assets_and_native_modules_round_trip() {
     let f = Fixture::new();
     let dir = f.dir.join("plugins/demo");
@@ -483,6 +505,10 @@ fn valid_signature_alone_does_not_authorize_invalid_claims_or_different_header()
         SOURCE.replace(
             "==/IslandPlugin==",
             "==/IslandPlugin==\n==Settings==\nbroken =\n==/Settings==",
+        ),
+        SOURCE.replace(
+            "==/IslandPlugin==",
+            "==/IslandPlugin==\n==Services==\nmain = { protocol = 1 }\n==/Services==",
         ),
     ] {
         let (bytes, _) = signed(&zip(&[("init.lua", changed.as_bytes())]));

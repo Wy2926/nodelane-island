@@ -70,6 +70,83 @@ fn offline_schema_keeps_declaration_order_and_all_nine_typed_defaults() {
 }
 
 #[test]
+fn services_are_optional_and_discoverable_while_disabled() {
+    let f = Fixture::new();
+    f.plugin("typed", "");
+    assert!(spec(&f).services.is_empty());
+
+    f.plugin_with_header(
+        "typed",
+        "==Services==
+0 = {}
+Main_2-a = { protocol = '示例 /v?' }
+[other]
+protocol = '示例 /v?'
+==/Services==
+",
+        "error('discovery executed Lua')",
+    );
+    fs::write(f.dir.join("config.toml"), "[plugins.typed]\nenabled=false").unwrap();
+    let p = spec(&f);
+    assert!(!p.policy.enabled);
+    assert_eq!(
+        p.services
+            .iter()
+            .map(|s| (s.entry.as_ref(), s.protocol.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            ("0", None),
+            ("Main_2-a", Some("示例 /v?")),
+            ("other", Some("示例 /v?"))
+        ]
+    );
+}
+
+#[test]
+fn service_declaration_limits_and_conflicts_report_the_offending_line() {
+    let f = Fixture::new();
+    let write = |body: &str| {
+        f.plugin_with_header(
+            "typed",
+            &format!("==Services==\n{body}\n==/Services==\n"),
+            "",
+        );
+    };
+    let entries: String = (1..64).map(|n| format!("{n}={{protocol='x'}}\n")).collect();
+    let key = "a".repeat(64);
+    let protocol = format!("{}x", "岛".repeat(85));
+    let full = format!("{entries}{key}={{protocol='{protocol}'}}");
+    write(&full);
+    assert_eq!(spec(&f).services.len(), 64);
+
+    for (body, line) in [
+        ("x=1", 9),
+        ("''={}", 9),
+        ("'a.b'={}", 9),
+        ("'岛'={}", 9),
+        (&format!("{key}x={{}}"), 9),
+        ("[x]\nversion=1", 10),
+        ("[x]\nprotocol=1", 10),
+        ("[x]\nprotocol=''", 10),
+        ("[x]\nprotocol=' x'", 10),
+        ("[x]\nprotocol='x\u{3000}'", 10),
+        ("[x]\nprotocol=\"a\\tb\"", 10),
+        (&format!("[x]\nprotocol='{protocol}x'"), 10),
+        ("x={}\nx={}", 10),
+        ("x={}\n==/Services==\n==Services==\ny={}", 11),
+        (&format!("{full}\nx={{}}"), 73),
+    ] {
+        write(body);
+        let found = discover(&f.dir).unwrap();
+        assert!(found.plugins.is_empty(), "{body}");
+        let [error] = found.rejected.as_slice() else {
+            panic!("{body}: {found:?}");
+        };
+        assert_eq!(error.line, Some(line), "{body}: {error:?}");
+    }
+}
+
+#[test]
 fn discovery_and_edits_merge_only_declared_settings_and_validate_linked_constraints() {
     let f = installation();
     let config = f.dir.join("config.toml");
