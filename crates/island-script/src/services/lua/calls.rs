@@ -87,6 +87,13 @@ impl Services {
         handle.set("call", lua.create_function(move |lua, (_, op, payload, options, done): (Table, Value, Value, Table, Function)| {
             local.call(lua, id, op, payload, options, done)
         })?)?;
+        let local = self.clone();
+        handle.set(
+            "subscribe",
+            lua.create_function(move |lua, (_, topic, callback): (Table, Value, Function)| {
+                local.subscribe(lua, id, topic, callback)
+            })?,
+        )?;
         if let Err(err) = self.hub.update(|r| r.bind(self.generation, id, target)) {
             return Ok((None, Some(err)));
         }
@@ -105,6 +112,9 @@ impl Services {
             return None;
         }
         self.pending.borrow_mut().retain(|_, call| call.link != id);
+        self.listeners
+            .borrow_mut()
+            .retain(|_, listener| listener.link != id);
         self.links.borrow_mut().remove(&id)
     }
 

@@ -69,11 +69,7 @@ impl Registry {
         link: u64,
         target: Instance,
     ) -> Result<(), &'static str> {
-        let available = self
-            .peers
-            .get(&target.owner)
-            .is_some_and(|peer| peer.ready && peer.entries.values().any(|r| r.instance == target));
-        if !available {
+        if !self.available(target) {
             return Err("unavailable");
         }
         let links = &mut self.peers.get_mut(&caller).ok_or("retired")?.calls.links;
@@ -138,7 +134,7 @@ impl Registry {
         self.peers.get(&id.caller)?.calls.outgoing.get(&id.serial)
     }
 
-    pub(super) fn jobs(&self, generation: u64) -> Vec<Job> {
+    pub(super) fn call_jobs(&self, generation: u64) -> Vec<Job> {
         let Some(peer) = self.peers.get(&generation) else {
             return Vec::new();
         };
@@ -280,6 +276,7 @@ impl Registry {
         if peer.calls.links.remove(&link).is_none() {
             return false;
         }
+        peer.notices.close(link);
         let calls: Vec<_> = peer
             .calls
             .outgoing
@@ -298,9 +295,10 @@ impl Registry {
         let mut interrupted = Vec::new();
         for (&caller, peer) in &mut self.peers {
             let mut lost = false;
-            for link in peer.calls.links.values_mut() {
+            for (&id, link) in &mut peer.calls.links {
                 if !link.lost && matches(link.target) {
                     link.lost = true;
+                    peer.notices.close(id);
                     lost = true;
                 }
             }

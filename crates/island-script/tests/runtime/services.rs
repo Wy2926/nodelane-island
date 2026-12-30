@@ -4,6 +4,8 @@ use island_script::PluginHost;
 
 #[path = "services/failures.rs"]
 mod failures;
+#[path = "services/notices.rs"]
+mod notices;
 #[path = "services/routing.rs"]
 mod routing;
 

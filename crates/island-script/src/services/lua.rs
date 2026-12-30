@@ -1,5 +1,6 @@
 //! 只在当前插件的消息泵线程持有 Lua 值。入口、观察者与后续请求都使用本代不复用的序号。
 mod calls;
+mod notices;
 use super::{Filter, Hub, Instance, Job, Snapshot, calls::RequestId};
 use crate::{PluginSpec, ServiceDeclaration, mailbox::Sender};
 use mlua::{
@@ -23,6 +24,7 @@ pub(crate) struct Services {
     links: RefCell<BTreeMap<u64, calls::Link>>,
     pending: RefCell<BTreeMap<u64, calls::Pending>>,
     deferred: RefCell<BTreeMap<RequestId, calls::Deferred>>,
+    listeners: RefCell<BTreeMap<u64, notices::Listener>>,
 }
 
 struct Watch {
@@ -126,6 +128,7 @@ impl Services {
             links: RefCell::default(),
             pending: RefCell::default(),
             deferred: RefCell::default(),
+            listeners: RefCell::default(),
         });
         let loader = services.clone();
         preload.set(
@@ -215,6 +218,13 @@ impl Services {
         let handle = lua.create_table()?;
         let local = self.clone();
         handle.set(
+            "notify",
+            lua.create_function(move |lua, (_, topic, data): (Table, Value, Value)| {
+                local.notify(lua, instance, topic, data)
+            })?,
+        )?;
+        let local = self.clone();
+        handle.set(
             "cancel",
             lua.create_function(move |_, ()| {
                 if local
@@ -287,7 +297,11 @@ impl Services {
                 .peers
                 .get_mut(&self.generation)
                 .is_some_and(|p| std::mem::take(&mut p.dirty));
-            (r.jobs(self.generation), dirty)
+            let mut jobs = r.call_jobs(self.generation);
+            if let Some(peer) = r.peers.get(&self.generation) {
+                jobs.extend((0..peer.notices.len()).map(|_| Job::Notice));
+            }
+            (jobs, dirty)
         });
         if dirty {
             jobs.extend(self.watches.borrow().keys().copied().map(Job::Watch));
@@ -303,6 +317,7 @@ impl Services {
             Job::Cancelled(_) => "服务取消回调失败",
             Job::Done(_) => "服务答复回调失败",
             Job::Lost(_) => "服务失效回调失败",
+            Job::Notice => "服务通知回调失败",
         };
         match self.run(lua, job) {
             Err(e) if !crate::pump::native_exception(&e) => Err(Error::runtime(failure)),
@@ -316,6 +331,7 @@ impl Services {
             Job::Cancelled(id) => self.cancelled(id),
             Job::Done(id) => self.done(lua, id),
             Job::Lost(id) => self.lost(id),
+            Job::Notice => self.notice(lua),
             Job::Watch(id) => {
                 let mut watches = self.watches.borrow_mut();
                 let Some(watch) = watches.get_mut(&id) else {

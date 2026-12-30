@@ -35,6 +35,7 @@
 ---@field cancel fun(self: IslandServiceHandle): boolean
 
 ---@class IslandServiceRegistration: IslandServiceHandle
+---@field notify fun(self: IslandServiceRegistration, topic: string, payload: string): integer?, integer|string # 入队数和丢弃数，或 nil 和错误码。
 
 ---@class IslandServiceCallOptions
 ---@field timeout_ms? integer # 含排队时间，1–60000 毫秒，默认 5000。
@@ -54,6 +55,7 @@
 ---@class IslandServiceLink
 ---@field instance IslandServiceInstance
 ---@field call fun(self: IslandServiceLink, operation: string, payload: string, options: IslandServiceCallOptions, done: IslandServiceCallback): IslandServiceHandle?, string?
+---@field subscribe fun(self: IslandServiceLink, topic: string, callback: fun(payload: string)): IslandServiceHandle?, string? # 只接收订阅成功后该实例该主题的新通知。
 ---@field close fun(self: IslandServiceLink): boolean # 取消未分发的回调。不会撤销已经执行的操作。
 
 ---@class IslandServices

@@ -129,3 +129,70 @@ end)
 | `handler_error`、`response_too_large` | 处理函数出错、违反返回约定或直接返回了过大的答复，操作可能已经执行 |
 
 错误的参数类型、非法标识、重复登记等编程错误会抛出 Lua 异常。服务回调中未捕获的普通异常在当前插件生成诊断摘要，避免把消息原文带入诊断。原生异常仍按插件运行时规则处理。业务拒绝、状态版本、幂等键或查询结果的编码由双方定义。宿主不会自动重试，尤其不能因未知结果重复执行有副作用的操作。
+
+## 普通通知和状态同步
+
+目录观察仅跟踪插件、声明和登记。下面两段分别放入提供和消费插件，演示作者约定的 `example.counter/1`。双方约定 `read` 返回当前计数，`advance` 递增并发布新计数。这个计数在本次登记期间只增不减，因此也可以用作版本号。
+
+```lua
+local s = require "island.services"
+local value, registration = 0, nil
+registration = s.register({entry="counter", protocol="example.counter/1"}, function(req)
+    if req.operation == "advance" then
+        value = value + 1
+        local accepted, dropped = registration:notify("changed", tostring(value))
+        if not accepted then print("发送失败", dropped)
+        elseif dropped > 0 then print("未入队", dropped) end
+    end
+    return tostring(value)
+end)
+```
+
+消费插件选择唯一的可用入口，先订阅，再读取当前值。观察者在每次启用时都会收到首个目录快照。即使停用前已经同步过，也要重新绑定、订阅和查询。
+
+```lua
+local s = require "island.services"
+local active
+local watch = s.watch({protocol="example.counter/1"}, function(view)
+    local candidate
+    for _, plugin in ipairs(view.plugins) do
+        for _, row in ipairs(plugin.registered) do
+            if candidate then return end  -- 多个候选时保留现状
+            candidate = row.instance
+        end
+    end
+    if not candidate or (active and active.instance == candidate) then return end
+
+    local link, why = s.bind(candidate, function(old)
+        if active == old then active = nil end
+    end)
+    if not link then print("绑定失败", why) return end
+    active = link
+    local latest = -1  -- 每个新实例独立比较
+    local function apply(bytes)
+        if active ~= link then return end
+        local value = tonumber(bytes)
+        if value and value > latest then
+            latest = value
+            print("当前计数", value)
+        end
+    end
+
+    local sub, err = link:subscribe("changed", apply)
+    if not sub then
+        print("订阅失败", err)
+        link:close()
+        active = nil
+        return
+    end
+    local request, failure = link:call("read", "", {}, function(bytes, reason)
+        if reason then print("查询失败", reason) else apply(bytes) end
+    end)
+    if not request then print("无法查询", failure) end
+end)
+```
+
+- `link:subscribe(topic, callback)` 成功返回 `sub, nil`。从登记成功起该实例对此主题的新通知可入队。回调异步接收一个字节串。每次订阅独立计数，`sub:cancel()` 可单独撤销。每个接收代次最多 64 个订阅，包含尚未清理的失效回调。超过上限返回 `nil, "busy"`，连接失效时的错误码与调用相同。
+- `registration:notify(topic, payload)` 返回 `accepted, dropped`，按匹配的订阅份数计。无人订阅时为 `0, 0`。入口尚未发布、已撤销或退役返回 `nil, "unavailable"`，消息过大返回 `nil, "too_large"`。主题精确匹配，格式与操作名相同。载荷上限同请求。没有通配、历史回放或隐式状态缓存。
+- 每个接收代次有一个独立的 64 项先进先出队列。队满时丢弃本次新增的份额，其他接收者、目录观察和请求答复有独立的名额。`accepted` 只表示已入队。取消订阅、关闭连接、入口失效和代次退役会清除相应的排队通知。已取出分发的通知可能继续执行。禁用期间没有订阅，错过的普通通知不会补发。
+- 订阅后再查可避免两步之间没有监听，查询答复和通知的先后顺序仍不确定。上例用较新的计数覆盖旧值。若值会回退，双方可单独约定版本号。末次通知也可能丢失，要求状态收敛的插件要安排重新查询的时机。若业务必须补齐每一条变化，可由提供者保存记录、消费者按游标请求缺项，双方自行约定去重和保留期限。

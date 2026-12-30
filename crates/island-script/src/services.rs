@@ -1,6 +1,7 @@
 //! 每个 PluginHost 维护自己的服务目录。锁内只有 Rust 数据，唤醒与 Lua 回调都在锁外。
 mod calls;
 mod lua;
+mod notices;
 use calls::{Calls, RequestId};
 pub(crate) use lua::Services;
 
@@ -56,6 +57,7 @@ struct Peer {
     dirty: bool,
     entries: BTreeMap<Arc<str>, Registration>,
     calls: Calls,
+    notices: notices::Notices,
 }
 
 pub(crate) enum Job {
@@ -64,6 +66,7 @@ pub(crate) enum Job {
     Cancelled(RequestId),
     Done(u64),
     Lost(u64),
+    Notice,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -109,6 +112,12 @@ struct Snapshot {
 }
 
 impl Registry {
+    fn available(&self, target: Instance) -> bool {
+        self.peers
+            .get(&target.owner)
+            .is_some_and(|peer| peer.ready && peer.entries.values().any(|r| r.instance == target))
+    }
+
     fn snapshot(&self, generation: u64, filter: &Filter) -> Option<Snapshot> {
         self.peers.get(&generation)?;
         let mut plugins = Vec::new();
@@ -258,6 +267,7 @@ impl Hub {
                     dirty: false,
                     entries: BTreeMap::new(),
                     calls: Calls::default(),
+                    notices: notices::Notices::default(),
                 },
             );
             r.changed();

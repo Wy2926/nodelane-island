@@ -146,3 +146,75 @@ fail = {type='toggle', label='Fail', default=false}
     fs::remove_file(plugins.join("source.lua")).unwrap();
     observe(16);
 }
+
+#[test]
+fn reenabled_consumer_queries_current_state_without_replaying_notifications() {
+    let _session = SESSION.lock().unwrap_or_else(|e| e.into_inner());
+    let root = Temp::new();
+    let plugins = root.0.join("config/plugins");
+    write_entry(
+        &plugins,
+        "source.lua",
+        "source",
+        r#"
+        local s = require 'island.services'
+        local version = 0
+        local reg = s.register({entry='main', protocol='state/1'}, function(req)
+            assert(req.operation == 'read')
+            return tostring(version)
+        end)
+        island.on('advance', function()
+            version = version + 1
+            local accepted, dropped = reg:notify('changed', tostring(version))
+            assert(dropped == 0)
+            island.activity {priority=40 + accepted}
+        end)
+        "#,
+    );
+    write_entry(
+        &plugins,
+        "observer.lua",
+        "observer",
+        r#"
+        local s = require 'island.services'
+        local initial, received = nil, 0
+        s.watch({protocol='state/1'}, function(view)
+            local p = view.plugins[1]
+            if not p then return end
+            local link = assert(s.bind(p.registered[1].instance))
+            assert(link:subscribe('changed', function(payload)
+                received = received + 1
+                assert(received == 1 and tonumber(payload) == initial + 1)
+                island.activity {priority=20 + tonumber(payload)}
+            end))
+            assert(link:call('read', '', {}, function(payload, err)
+                assert(err == nil and received == 0)
+                initial = tonumber(payload)
+                island.activity {priority=10 + initial}
+            end))
+        end)
+        "#,
+    );
+    let config = root.0.join("config/config.toml");
+    let rt = Runtime::open(&root.0);
+    // 查询和通知分别以 10、20 加版本号回报，提供方以 40 加入队数回报。
+    rt.until(|i| upsert(i, "observer", 10));
+    let source = rt.routes.generation("source").unwrap().handle;
+    rt.post("source", "advance");
+    rt.until_upserts(&[("source", 41), ("observer", 21)]);
+
+    fs::write(&config, "[plugins.observer]\nenabled=false").unwrap();
+    rt.wait_for_diagnostics(|s| {
+        !s.scanning
+            && s.plugin("observer")
+                .is_some_and(|p| !p.spec.policy.enabled && p.generation.is_none())
+    });
+    rt.post("source", "advance");
+    rt.until(|i| upsert(i, "source", 40));
+
+    fs::write(&config, "[plugins.observer]\nenabled=true").unwrap();
+    rt.until(|i| upsert(i, "observer", 12));
+    rt.post("source", "advance");
+    rt.until_upserts(&[("source", 41), ("observer", 23)]);
+    assert_eq!(rt.routes.generation("source").unwrap().handle, source);
+}
