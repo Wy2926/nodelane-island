@@ -21,6 +21,7 @@ pub enum Pick {
     Package,
     Application(WindowMode),
     Sound(Option<ChannelId>),
+    Font,
 }
 
 pub async fn pick_files(kind: Pick) -> std::result::Result<Vec<PathBuf>, String> {
@@ -53,6 +54,10 @@ fn choose(owner: HWND, kind: Pick) -> Result<Vec<PathBuf>> {
             }
             Pick::Application(_) => (w!("应用程序 (*.exe)"), w!("*.exe")),
             Pick::Sound(_) => (w!("提醒音 · 16 位 PCM WAV (*.wav)"), w!("*.wav")),
+            Pick::Font => (
+                w!("字体文件 (*.ttf;*.otf;*.ttc;*.otc)"),
+                w!("*.ttf;*.otf;*.ttc;*.otc"),
+            ),
         };
         dialog.SetOptions(options)?;
         dialog.SetFileTypes(&[COMDLG_FILTERSPEC {

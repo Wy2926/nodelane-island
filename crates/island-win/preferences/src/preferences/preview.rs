@@ -6,7 +6,7 @@ use gpui::{
 };
 use island_core::{
     activity::{ActivityViews, CompactOverride, ExpandedSize, InterruptionLevel, Presentation},
-    prefs::PreviewResponse,
+    prefs::{PreviewResponse, window::FontChoice},
     stage::preview::Mode,
 };
 use std::{
@@ -36,6 +36,7 @@ pub(super) fn stage_frame(c: Colors) -> Div {
 
 pub(super) struct Tile {
     response: Arc<PreviewResponse>,
+    font: Option<FontChoice>,
     compact_width: Option<CompactOverride>,
     level: Option<InterruptionLevel>,
     presentation: Mode,
@@ -59,8 +60,9 @@ impl Tile {
             if renderer.is_none() {
                 *renderer = PreviewRenderer::new().ok();
             }
+            let renderer = renderer.as_mut()?;
+            renderer.set_font(self.font.as_ref());
             let pixels = renderer
-                .as_mut()?
                 .pixels(
                     &self.effective_response(),
                     self.presentation,
@@ -238,8 +240,10 @@ impl Panel {
         let compact_width =
             compact_width.filter(|_| level.is_none() && presentation != Mode::Vertical);
         let visible = stage.visible.clone();
+        let font = &self.snapshot.environment.font;
         let cached = stage.tile.as_ref().filter(|tile| {
             visible.get()
+                && &tile.font == font
                 && Arc::ptr_eq(&tile.response, &response)
                 && tile.compact_width == compact_width
                 && tile.level == level
@@ -249,6 +253,7 @@ impl Panel {
         if visible.get() && cached.is_none() {
             stage.pending = Some(Arc::new(Tile {
                 response,
+                font: font.clone(),
                 compact_width,
                 level,
                 presentation,

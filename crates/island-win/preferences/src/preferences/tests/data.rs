@@ -428,6 +428,7 @@ pub fn apply(s: &mut Snapshot, command: &Command) {
         Command::Autostart(value) => s.environment.autostart = *value,
         Command::Motion(value) => s.environment.reduced_motion = *value,
         Command::Monitor(value) => s.environment.monitor_policy = *value,
+        Command::Font(value) => s.environment.font = value.clone(),
         Command::Theme(value) => {
             s.environment.theme = value.clone();
             for p in Arc::make_mut(&mut s.plugins) {

@@ -9,7 +9,7 @@ use island_core::{
     hotkey::Bindings,
     prefs::{
         SettingKind, SettingValue,
-        window::{ChannelEdit, ShortcutSelection, ThemeChoice, ThemeStatus},
+        window::{ChannelEdit, FontChoice, ShortcutSelection, ThemeChoice, ThemeStatus},
     },
     stage::{HidePolicy, WindowMode},
 };
@@ -484,6 +484,22 @@ impl Runtime {
             }
         };
         self.submit(vec![edit(&["theme"], "auto", value)])
+    }
+
+    pub(super) fn font(&self, choice: Option<FontChoice>) -> Result<()> {
+        let value = if let Some(choice) = choice {
+            island_win::validate_font(&choice).context("无法使用所选字体")?;
+            Some(Value::String(match choice {
+                FontChoice::System(name) => name.to_string(),
+                FontChoice::File(path) => path
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| anyhow::anyhow!("字体路径无法写入 config.toml"))?,
+            }))
+        } else {
+            None
+        };
+        self.submit(vec![ConfigEdit::new(&["font"], None, value.as_ref())])
     }
 
     pub(super) fn dock_position(&self, position: DockPosition) -> Result<()> {

@@ -19,7 +19,7 @@ use island_core::{
     activity::ChannelId,
     prefs::{
         store::{Action, Catalog},
-        window::{AppUpdate, Open},
+        window::{AppUpdate, FontChoice, Open},
     },
 };
 use std::{
@@ -72,6 +72,7 @@ pub(super) struct Panel {
     pub previews: Previews,
     pub page: Page,
     pub home_preview: Option<ChannelId>,
+    pub font_names: Vec<SharedString>,
     pub colors: Colors,
     pub system_reduced: bool,
     pub reduced: bool,
@@ -160,6 +161,22 @@ impl Panel {
             cx.notify();
         })
         .detach();
+        // GPUI 使用 DirectWrite 提供本地化字族名，窗口存续期间只枚举一次。
+        let text = cx.text_system().clone();
+        let fonts = cx.background_spawn(async move {
+            text.all_font_names()
+                .into_iter()
+                .map(SharedString::from)
+                .collect()
+        });
+        cx.spawn(async move |weak, cx| {
+            let names = fonts.await;
+            let _ = weak.update(cx, |p, cx| {
+                p.font_names = names;
+                cx.notify();
+            });
+        })
+        .detach();
         Self {
             service,
             snapshot: Arc::default(),
@@ -183,6 +200,7 @@ impl Panel {
             fields: Fields::default(),
             page: Page::Environment,
             home_preview: None,
+            font_names: Vec::new(),
             focus,
             scroll: ScrollHandle::new(),
             plugin_scroll: ScrollHandle::new(),
@@ -397,6 +415,11 @@ impl Panel {
                     (Pick::Package, [_, ..]) => p.refresh(Some(Target::Import(paths)), w, cx),
                     (Pick::Sound(id), [path]) if p.snapshot.config_error.is_none() => {
                         p.send(Command::ImportSound(id, path.clone()), cx)
+                    }
+                    (Pick::Font, [path])
+                        if p.page == Page::Environment && p.snapshot.config_error.is_none() =>
+                    {
+                        p.send(Command::Font(Some(FontChoice::File(path.clone()))), cx)
                     }
                     (Pick::Application(mode), [path])
                         if p.page == Page::Environment && p.snapshot.config_error.is_none() =>

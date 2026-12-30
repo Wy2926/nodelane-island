@@ -2310,7 +2310,7 @@ fn shortcut_commands() {
 fn environment() {
     use super::panel::Page;
     use island_core::DockPosition::*;
-    use island_core::prefs::window::{AppUpdate, ThemeChoice, UpdateStage};
+    use island_core::prefs::window::{AppUpdate, FontChoice, ThemeChoice, UpdateStage};
     use island_core::stage::WindowMode;
 
     let (prefs, rx) = window(Target::Home);
@@ -2424,11 +2424,31 @@ fn environment() {
     keypress(&prefs, "down");
     keypress(&prefs, "enter");
     assert!(matches!(next(), Ok(Command::Theme(ThemeChoice::Plugin(id))) if &*id == "clock"));
-    click(&prefs, 1030., 642.);
+    click(&prefs, 950., 642.);
+    type_input(&prefs, "Consolas");
+    shot(&prefs, "environment-font");
+    keypress(&prefs, "enter");
+    assert!(
+        matches!(next(), Ok(Command::Font(Some(FontChoice::System(name)))) if &*name == "Consolas")
+    );
+    let path = PathBuf::from(std::env::var_os("WINDIR").unwrap()).join("Fonts/consolai.ttf");
+    receipt(&prefs, move |p, cx| {
+        p.post(Command::Font(Some(FontChoice::File(path))), cx)
+    });
+    assert!(matches!(
+        next(),
+        Ok(Command::Font(Some(FontChoice::File(_))))
+    ));
+    shot(&prefs, "environment-font-file");
+    click(&prefs, 950., 642.);
+    type_input(&prefs, "跟随主题");
+    keypress(&prefs, "enter");
+    assert!(matches!(next(), Ok(Command::Font(None))));
+    click(&prefs, 1030., 707.);
     assert!(matches!(next(), Ok(Command::ExpandOnHover(true))));
     shot(&prefs, "environment-hover");
     drive(&prefs, |p, _, cx| {
-        p.scroll.set_offset(point(px(0.), px(-533.)));
+        p.scroll.set_offset(point(px(0.), px(-598.)));
         cx.notify();
     });
     settle(&prefs);
@@ -2448,7 +2468,7 @@ fn environment() {
     }
     drive(&prefs, |p, _, cx| {
         // 自动隐藏展开后再滚过一行，让全屏与最大化开关回到原点击位置。
-        p.scroll.set_offset(point(px(0.), px(-598.)));
+        p.scroll.set_offset(point(px(0.), px(-663.)));
         cx.notify();
     });
     settle(&prefs);
@@ -2530,7 +2550,7 @@ fn environment() {
     click(&prefs, 30., 36.);
     shot(&prefs, "environment-compact-dark");
     drive(&prefs, |p, _, cx| {
-        p.scroll.set_offset(point(px(0.), px(-565.)));
+        p.scroll.set_offset(point(px(0.), px(-630.)));
         cx.notify();
     });
     shot(&prefs, "allowlists-compact-dark");

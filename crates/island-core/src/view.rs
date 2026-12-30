@@ -310,6 +310,8 @@ pub fn editor_units(text: &str) -> usize {
 pub struct ScrollStyle {
     pub role: TextStyle,
     pub font: Option<Arc<str>>,
+    /// 同名字族也可能来自不同文件，换行和原生编辑都需重新匹配。
+    pub font_revision: u64,
     pub size: f32,
     pub multiline: bool,
     /// 主题切换时旧正文仍可能在退场，换行、命中和绘制必须沿用同一份度量。
@@ -321,6 +323,7 @@ impl From<TextStyle> for ScrollStyle {
         Self {
             role,
             font: None,
+            font_revision: 0,
             metrics: None,
             size: role.metrics().size,
             multiline: true,

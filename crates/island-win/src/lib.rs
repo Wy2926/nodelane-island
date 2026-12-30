@@ -1,6 +1,7 @@
 mod app;
 #[cfg(any(test, debug_assertions, feature = "dev-tools"))]
 mod cluster_spike;
+mod font;
 mod foreground;
 mod hook;
 mod keyboard;
@@ -22,6 +23,7 @@ mod taskbar;
 mod top_bar;
 
 pub use app::run;
+pub use font::validate_font;
 pub use keyboard::HotkeyStatus;
 pub use mailbox::InputSender;
 pub use native::attached_monitors;

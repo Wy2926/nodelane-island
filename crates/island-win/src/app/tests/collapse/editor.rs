@@ -223,6 +223,72 @@ fn autofocus(app: &mut App, input: Input, now: &mut Duration) -> Result<HWND, Er
 }
 
 #[test]
+fn changing_the_user_font_reflows_the_live_editor_and_keeps_the_draft() -> Result<(), Error> {
+    use island_core::{prefs::window::FontChoice, theme::Theme};
+    use windows::Win32::Graphics::Gdi::{GetObjectW, HGDIOBJ, LOGFONTW};
+
+    fixture(|app, _, _| {
+        let (tx, rx) = mailbox::channel(&app.monitor_point)?;
+        let mut now = Duration::ZERO;
+        let theme = Theme {
+            font: Some("Arial".into()),
+            font_weight: Some(700),
+            ..Default::default()
+        };
+        app.stage.handle(Input::Theme(Some(theme.into())), now);
+        let edit = autofocus(app, note("ABC", single_line()), &mut now)?;
+        // SAFETY: 只向当前私有桌面的 EDIT 输入，稍后检查未提交的草稿。
+        unsafe { SendMessageW(edit, WM_CHAR, Some(WPARAM('D' as usize)), Some(LPARAM(1))) };
+        let fonts = std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap()).join("Fonts");
+        let path = fonts.join("consola.ttf");
+        let system = Some(FontChoice::System("Consolas".into()));
+        let mut previous = None;
+        for (choice, expected) in [
+            (system.clone(), "Consolas"),
+            (Some(FontChoice::File(path)), "Consolas"),
+            (
+                Some(FontChoice::File(fonts.join("island-missing.ttf"))),
+                "Arial",
+            ),
+            (system, "Consolas"),
+            (None, "Arial"),
+        ] {
+            tx.send(Input::Font(choice))?;
+            app.messages(&rx, Instant::now() - now, &mut |_| {})?;
+            settle(&mut app.stage, &mut now);
+            app.sync_hook(now)?;
+            let Paint::ScrollText(run) = app.stage.editor_view().unwrap().0.paint else {
+                unreachable!()
+            };
+            assert_eq!(run.style.font.as_deref(), Some(expected));
+            assert!(
+                !previous
+                    .replace(run.lines.clone())
+                    .is_some_and(|old| Arc::ptr_eq(&old, &run.lines))
+            );
+            let mut spec = LOGFONTW::default();
+            // SAFETY: WM_GETFONT 返回本线程仍在使用的字体，GetObjectW 写入完整 LOGFONTW。
+            unsafe {
+                assert_eq!(GetFocus(), edit);
+                assert_eq!(GetWindowTextLengthW(edit), 4);
+                let font = SendMessageW(edit, WM_GETFONT, None, None);
+                let size = size_of::<LOGFONTW>() as i32;
+                assert_eq!(
+                    GetObjectW(HGDIOBJ(font.0 as _), size, Some((&raw mut spec).cast())),
+                    size
+                );
+            }
+            assert_eq!(spec.lfWeight, 700);
+            assert_eq!(
+                String::from_utf16_lossy(&spec.lfFaceName).trim_end_matches('\0'),
+                expected
+            );
+        }
+        Ok(())
+    })
+}
+
+#[test]
 fn editor_composite_tracks_native_selection_and_restores_the_same_edit() -> Result<(), Error> {
     use island_core::theme::Theme;
     use windows::Win32::Graphics::Gdi::{COLOR_HIGHLIGHT, GetSysColor};

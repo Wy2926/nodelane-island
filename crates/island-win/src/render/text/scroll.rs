@@ -8,6 +8,7 @@ type Row = (usize, IDWriteTextLayout1);
 pub(super) struct Document {
     content: Weak<str>,
     style: ScrollStyle,
+    collection: Option<IDWriteFontCollection>,
     width: f32,
     lines: Weak<[usize]>,
     measured: Vec<bool>,
@@ -27,6 +28,7 @@ impl Document {
     fn shape(&self, layouts: &TextLayouts, text: &str, lines: usize) -> Result<IDWriteTextLayout1> {
         let font = Font {
             family: self.style.font.clone(),
+            collection: self.collection.clone(),
             metrics: self.style.metrics(),
             icon: false,
         };
@@ -93,6 +95,12 @@ impl TextLayouts {
         docs.push(Document {
             content: Arc::downgrade(content),
             style: style.clone(),
+            collection: self
+                .0
+                .user_font
+                .borrow()
+                .as_ref()
+                .and_then(|f| f.collection.clone()),
             width,
             lines: Arc::downgrade(&lines),
             measured,
@@ -274,13 +282,44 @@ mod tests {
     const STYLE: TextStyle = TextStyle::Subtitle;
 
     fn document(layouts: &TextLayouts, content: Arc<str>, width: f32) -> ScrollRun {
+        let mut style = STYLE.into();
+        layouts.apply_user_font(&mut style);
         ScrollRun {
-            lines: layouts.scroll_lines(&content, &STYLE.into(), width),
+            lines: layouts.scroll_lines(&content, &style, width),
             content,
             editor: None,
-            style: STYLE.into(),
+            style,
             color: None,
         }
+    }
+
+    #[test]
+    fn retiring_scroll_keeps_the_file_collection_and_icons_use_system_fonts() -> Result<()> {
+        use island_core::prefs::window::FontChoice;
+        use std::path::PathBuf;
+
+        let _apartment = Apartment::init()?;
+        let layouts = TextLayouts::new()?;
+        let icon = layouts.font(Face::Icon(18.));
+        let path = PathBuf::from(std::env::var_os("WINDIR").unwrap()).join("Fonts/consolai.ttf");
+        layouts.set_font(UserFont::resolve(Some(&FontChoice::File(path)), false));
+        assert!(layouts.font(Face::Icon(18.)) == icon);
+        let font = layouts.font(Face::text(STYLE));
+        assert_eq!(font.family.as_deref(), Some("Consolas"));
+        assert!(font.collection.is_some());
+        let run = document(&layouts, "Island".into(), 180.);
+        layouts.set_font(None);
+        layouts.wrap_scroll(&run, 0..1)?;
+        layouts.cache_scroll(&run, 0..1)?;
+        let mut collection = None;
+        // SAFETY: 首行含有文字，DirectWrite 在本次调用内写回持有引用的集合。
+        unsafe {
+            layouts.scroll_rows(&run)?[0]
+                .1
+                .GetFontCollection(0, &mut collection, None)?
+        };
+        assert_eq!(collection, font.collection);
+        Ok(())
     }
 
     #[test]

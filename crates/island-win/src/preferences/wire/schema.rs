@@ -142,7 +142,8 @@ variants!(
     OpenActivity(id),
     CompactWidth(id, value),
     EdgeMargin(value),
-    SegmentGap(value)
+    SegmentGap(value),
+    Font(choice)
 );
 variants!(Open, Config, Logs, State, Source(path), PluginDirectory(id));
 variants!(
@@ -178,6 +179,7 @@ record!(Session, plugin, id, page, error);
 record!(MonitorInfo, id, name, primary);
 record!(Spacing, edge_margin, segment_gap);
 variants!(ThemeChoice, Auto, Builtin, Plugin(id));
+variants!(FontChoice, System(name), File(path));
 variants!(ThemeStatus, Unavailable, Candidate, Active);
 record!(
     Environment,
@@ -186,6 +188,7 @@ record!(
     monitor_policy,
     monitors,
     theme,
+    font,
     dock_position,
     scale,
     spacing,
@@ -848,7 +851,15 @@ record!(
     tracking,
     tabular
 );
-record!(ScrollStyle, role, font, metrics, size, multiline);
+record!(
+    ScrollStyle,
+    role,
+    font,
+    font_revision,
+    metrics,
+    size,
+    multiline
+);
 record!(TextSelection, start, length);
 record!(
     EditorOptions,

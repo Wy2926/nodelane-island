@@ -483,35 +483,48 @@ mod tests {
     };
 
     #[test]
-    fn theme_choice_round_trips_in_commands_and_snapshots() -> io::Result<()> {
-        use island_core::prefs::window::ThemeChoice;
+    fn theme_and_font_choices_round_trip_in_commands_and_snapshots() -> io::Result<()> {
+        use island_core::prefs::window::{FontChoice, ThemeChoice};
 
         let mut out = Output::default();
         let mut inbox = Inbox::default();
-        for choice in [
-            ThemeChoice::Auto,
-            ThemeChoice::Builtin,
-            ThemeChoice::Plugin("auto".into()),
+        for (choice, font) in [
+            (ThemeChoice::Auto, None),
+            (
+                ThemeChoice::Builtin,
+                Some(FontChoice::System("Consolas".into())),
+            ),
+            (
+                ThemeChoice::Plugin("auto".into()),
+                Some(FontChoice::File(r"C:\字体\示例.ttf".into())),
+            ),
         ] {
             let mut bytes = Vec::new();
             Output::default().send(
                 &mut bytes,
-                &Up::Batch(1, vec![Command::Theme(choice.clone())]),
+                &Up::Batch(
+                    1,
+                    vec![Command::Theme(choice.clone()), Command::Font(font.clone())],
+                ),
                 MAX_COMMAND,
                 false,
             )?;
             let Up::Batch(_, commands) = Up::read(&mut bytes.as_slice())? else {
                 panic!()
             };
-            assert!(matches!(&commands[..], [Command::Theme(got)] if *got == choice));
+            assert!(
+                matches!(&commands[..], [Command::Theme(got), Command::Font(f)] if *got == choice && *f == font)
+            );
             let mut snapshot = Snapshot::default();
             snapshot.environment.theme = choice.clone();
+            snapshot.environment.font = font.clone();
             bytes.clear();
             out.down(&mut bytes, &Down::Data(Box::new((1, snapshot))))?;
             let Down::Data(data) = inbox.down(&mut bytes.as_slice())? else {
                 panic!()
             };
             assert_eq!(data.1.environment.theme, choice);
+            assert_eq!(data.1.environment.font, font);
         }
         Ok(())
     }

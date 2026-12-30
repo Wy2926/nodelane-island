@@ -12,6 +12,7 @@ use crate::{
 use island_core::{
     AutoHideDelay, DockPosition, IslandScale, MinimalThreshold, MonitorPolicy, Spacing,
     hotkey::Bindings,
+    prefs::window::FontChoice,
     stage::{HidePolicy, Input, ReducedMotionPolicy},
 };
 use std::{
@@ -344,6 +345,7 @@ fn supervise(
         auto_hide_delay: None,
         expand_on_hover: None,
         monitor_policy: None,
+        font: None,
         dock_position: None,
         scale: None,
         spacing: None,
@@ -376,6 +378,7 @@ struct Coordinator {
     auto_hide_delay: Option<AutoHideDelay>,
     expand_on_hover: Option<bool>,
     monitor_policy: Option<MonitorPolicy>,
+    font: Option<FontChoice>,
     dock_position: Option<DockPosition>,
     scale: Option<IslandScale>,
     spacing: Option<Spacing>,
@@ -603,6 +606,10 @@ impl Coordinator {
         }
         if self.scale.replace(found.scale) != Some(found.scale) {
             out.control(Input::Scale(found.scale));
+        }
+        if self.font != found.font {
+            self.font = found.font.clone();
+            out.control(Input::Font(found.font.clone()));
         }
         if self.reduced_motion.replace(found.reduced_motion) != Some(found.reduced_motion) {
             out.control(Input::ReducedMotionPolicy(found.reduced_motion));

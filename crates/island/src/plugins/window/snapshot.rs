@@ -289,6 +289,7 @@ impl Window {
         }
         environment.monitor_policy = globals.monitor_policy;
         environment.theme = globals.theme;
+        environment.font = globals.font;
         environment.dock_position = globals.dock_position;
         environment.scale = globals.scale;
         environment.spacing = globals.spacing;

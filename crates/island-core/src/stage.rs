@@ -43,7 +43,7 @@ use crate::{
     layout::{self, CompactKind, Layout, NodeId, Paint, TextMeasurer, ViewPath},
     motion::{BoxMotion, Expansion, Motion},
     placement::{clamp_outside, clamp_parked},
-    prefs::window::Target as PreferencesTarget,
+    prefs::window::{FontChoice, Target as PreferencesTarget},
     scene::{
         self, Anchor, BlobId, Body, BridgeMotion, Cluster, Frame, GroupId, Presence, Segment,
         SegmentKind, SegmentMotion,
@@ -195,6 +195,8 @@ pub enum Input {
     MonitorPolicy(MonitorPolicy),
     DockPosition(DockPosition),
     Scale(IslandScale),
+    /// 平台在后台加载字体，替换测量器的字族后通知 Stage 重排。
+    Font(Option<FontChoice>),
     Spacing(Spacing),
     MinimalThreshold(MinimalThreshold),
     /// Registration is owned by the window host.
@@ -848,6 +850,15 @@ impl<M: TextMeasurer> Stage<M> {
         self.theme_seconds = 0.;
         self.theme_shader_failed = false;
         self.measurer.set_theme(self.theme.as_ref());
+        self.reflow_content();
+        // 主题改变了入槽条件时，和 UIA 更新一样立即交还或接管命中区。
+        if old_slot != self.taskbar_slot() {
+            self.snap_to_viewport(Some(Anchor::Dock));
+        }
+    }
+
+    /// 主题或平台字族变化后，重排可见内容并撤销旧的绘制缓存。
+    pub fn reflow_content(&mut self) {
         self.reflow_menu();
         self.cache.clear();
         self.more = Arc::new(layout::more(
@@ -865,10 +876,6 @@ impl<M: TextMeasurer> Stage<M> {
         self.dirty = true;
         if !self.refresh_motion(self.now) {
             self.sync_content(None, Some(self.now), None);
-        }
-        // 主题改变了入槽条件时，和 UIA 更新一样立即交还或接管命中区。
-        if old_slot != self.taskbar_slot() {
-            self.snap_to_viewport(Some(Anchor::Dock));
         }
     }
     /// 宿主在归还键盘焦点前确认交接意图；实际开窗请求仍由 drain_events 分发。
@@ -1213,6 +1220,7 @@ impl<M: TextMeasurer> Stage<M> {
             Input::DockPosition(_)
             | Input::MonitorPolicy(_)
             | Input::Scale(_)
+            | Input::Font(_)
             | Input::Hotkeys(_)
             | Input::Commands(..)
             | Input::ExpandCommand(..)

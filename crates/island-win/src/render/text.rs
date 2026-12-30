@@ -1,6 +1,6 @@
 mod scroll;
 
-use crate::native::FONTS;
+use crate::{font::UserFont, native::FONTS};
 use island_core::{
     TextMeasurer,
     layout::{ScrollRun, SpanRun},
@@ -37,6 +37,7 @@ impl Face {
 #[derive(Clone, PartialEq)]
 struct Font {
     family: Option<Arc<str>>,
+    collection: Option<IDWriteFontCollection>,
     metrics: TextMetrics,
     icon: bool,
 }
@@ -321,6 +322,8 @@ struct Format {
 struct Cache {
     factory: IDWriteFactory6,
     ui: HSTRING,
+    user_font: RefCell<Option<Arc<UserFont>>>,
+    font_revision: Cell<u64>,
     theme: RefCell<Option<Arc<island_core::theme::Theme>>>,
     symbol: HSTRING,
     fallback: IDWriteFontFallback,
@@ -368,6 +371,8 @@ impl TextLayouts {
             Ok(Self(Rc::new(Cache {
                 factory,
                 ui,
+                user_font: RefCell::default(),
+                font_revision: Cell::default(),
                 theme: RefCell::default(),
                 symbol: HSTRING::from(FONTS.symbol),
                 fallback: builder.CreateFontFallback()?,
@@ -427,36 +432,58 @@ impl TextLayouts {
         }
     }
 
+    pub fn user_font(&self) -> Option<Arc<UserFont>> {
+        self.0.user_font.borrow().clone()
+    }
+
+    pub fn set_font(&self, font: Option<Arc<UserFont>>) {
+        self.0.user_font.replace(font);
+        self.0.font_revision.set(self.font_revision() + 1);
+        self.clear_layouts();
+    }
+
+    pub(super) fn font_revision(&self) -> u64 {
+        self.0.font_revision.get()
+    }
+
+    fn clear_layouts(&self) {
+        self.0.formats.borrow_mut().clear();
+        self.0.runs.replace(Runs::default());
+        // 旧正文可能还在退场。Document 持有原字族和集合，随行索引释放。
+        self.0.scroll.borrow_mut().retain(scroll::Document::active);
+    }
+
     fn installed(&self, family: &str) -> bool {
-        // SAFETY: 只查本机字族，名称与两个输出槽均在同步查询期间有效。
-        unsafe {
-            let mut exists = Default::default();
-            self.0
-                .factory
-                .GetSystemFontCollection(false, DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE)
-                .and_then(|fonts| fonts.FindFamilyName(&HSTRING::from(family), &mut 0, &mut exists))
-                .is_ok()
-                && exists.as_bool()
-        }
+        crate::font::installed(&self.0.factory, family).unwrap_or_else(|error| {
+            tracing::warn!(family, %error, "无法查询主题字族");
+            false
+        })
     }
 
     fn font(&self, face: Face) -> Font {
         match face {
             Face::Text(role, size) => {
                 let theme = self.0.theme.borrow();
+                let user = self.0.user_font.borrow();
                 let mut metrics = role.themed(theme.as_deref());
                 if let Some(size) = size {
                     metrics.line_height *= size / metrics.size;
                     metrics.size = size;
                 }
                 Font {
-                    family: theme.as_ref().and_then(|t| role.font(t)).cloned(),
+                    family: user
+                        .as_ref()
+                        .map(|f| &f.family)
+                        .or_else(|| theme.as_ref().and_then(|t| role.font(t)))
+                        .cloned(),
+                    collection: user.as_ref().and_then(|f| f.collection.clone()),
                     metrics,
                     icon: false,
                 }
             }
             Face::Icon(size) => Font {
                 family: None,
+                collection: None,
                 metrics: TextMetrics {
                     size,
                     optical_size: size,
@@ -495,7 +522,7 @@ impl TextLayouts {
             let base = IDWriteFactory::CreateTextFormat(
                 factory,
                 family,
-                None,
+                font.collection.as_ref(),
                 DWRITE_FONT_WEIGHT(i32::from(m.weight)),
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
@@ -728,10 +755,14 @@ impl TextMeasurer for TextLayouts {
             }
         }
         self.0.theme.replace(resolved);
-        self.0.formats.borrow_mut().clear();
-        self.0.runs.replace(Runs::default());
-        // 旧正文可能还在退场。Document 以实际字族和度量区分，随行索引释放。
-        self.0.scroll.borrow_mut().retain(scroll::Document::active);
+        self.clear_layouts();
+    }
+
+    fn apply_user_font(&self, style: &mut ScrollStyle) {
+        if let Some(user) = self.0.user_font.borrow().as_ref() {
+            style.font = Some(user.family.clone());
+            style.font_revision = self.font_revision();
+        }
     }
 
     fn theme(&self) -> Option<Arc<island_core::theme::Theme>> {

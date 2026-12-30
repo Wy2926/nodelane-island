@@ -736,6 +736,14 @@ impl App {
                     }
                 }
                 Message::Input(Input::Scale(scale)) => self.set_scale(scale, now)?,
+                Message::Font(font) => {
+                    self.layouts.set_font(font.clone());
+                    self.stage.reflow_content();
+                    if let Some(t) = &mut self.transient {
+                        t.window.layouts.set_font(font);
+                        t.window.stage.reflow_content();
+                    }
+                }
                 Message::Input(Input::Hotkeys(config)) => {
                     self.configure_hotkeys(config, rx);
                 }

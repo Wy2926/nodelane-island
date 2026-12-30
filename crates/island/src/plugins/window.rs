@@ -306,6 +306,7 @@ impl Window {
             }
             Command::Monitor(policy) => runtime.monitor(policy)?,
             Command::Theme(choice) => runtime.theme(choice)?,
+            Command::Font(choice) => runtime.font(choice)?,
             Command::DockPosition(position) => runtime.dock_position(position)?,
             Command::Scale(scale) => runtime.scale(scale)?,
             Command::EdgeMargin(value) => runtime.edge_margin(value)?,

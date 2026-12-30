@@ -246,6 +246,12 @@ pub enum ThemeChoice {
     Plugin(Arc<str>),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FontChoice {
+    System(Arc<str>),
+    File(PathBuf),
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ThemeStatus {
     #[default]
@@ -262,6 +268,7 @@ pub struct Environment {
     pub monitor_policy: MonitorPolicy,
     pub monitors: Arc<[MonitorInfo]>,
     pub theme: ThemeChoice,
+    pub font: Option<FontChoice>,
     pub dock_position: DockPosition,
     pub scale: IslandScale,
     pub spacing: Spacing,
@@ -293,6 +300,7 @@ impl Default for Environment {
             monitor_policy: MonitorPolicy::default(),
             monitors: Arc::default(),
             theme: ThemeChoice::default(),
+            font: None,
             dock_position: DockPosition::default(),
             scale: IslandScale::default(),
             spacing: Spacing::default(),
@@ -437,6 +445,7 @@ pub enum Command {
     Undo(u64),
     Monitor(MonitorPolicy),
     Theme(ThemeChoice),
+    Font(Option<FontChoice>),
     DockPosition(DockPosition),
     Scale(IslandScale),
     EdgeMargin(Gap),

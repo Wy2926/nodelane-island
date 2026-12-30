@@ -10,6 +10,42 @@ use island_core::{
 use std::sync::Arc;
 
 #[test]
+fn user_font_switches_between_system_and_same_family_file_then_restores_pixels() -> Result<()> {
+    use island_core::prefs::window::FontChoice;
+    use std::path::PathBuf;
+
+    let _apartment = Apartment::init()?;
+    let mut renderer = PreviewRenderer::new()?;
+    let response = PreviewResponse {
+        views: ActivityViews {
+            compact_leading: Some(View::symbol("Music")),
+            compact_trailing: Some(View::text("晴天  Island  08:19", TextStyle::Label)),
+            ..Default::default()
+        },
+        accent: None,
+    };
+    let mut render = |font: Option<&FontChoice>| {
+        renderer.set_font(font);
+        renderer.pixels(&response, Compact, None, 2., f32::MAX)
+    };
+    let before = render(None)?;
+    let system = render(Some(&FontChoice::System("Consolas".into())))?;
+    // 文件与系统同名字族但只含斜体。若只按族名查找，两个结果将完全相同。
+    let path = PathBuf::from(std::env::var_os("WINDIR").unwrap()).join("Fonts/consolai.ttf");
+    let file = render(Some(&FontChoice::File(path)))?;
+    assert!(system.bgra != before.bgra && file.bgra != system.bgra && file.bgra != before.bgra);
+    assert!(render(None)?.bgra == before.bgra);
+    if let Some(dir) = std::env::var_os("ISLAND_EXPORT_FONT_FRAMES") {
+        crate::export_frames(
+            dir.into(),
+            vec![("default", before), ("system", system), ("file", file)],
+        )
+        .unwrap();
+    }
+    Ok(())
+}
+
+#[test]
 fn preview_image_fit_and_avatar_masks_use_the_actual_slot_without_a_window() -> Result<()> {
     let _apartment = Apartment::init()?;
     let mut renderer = PreviewRenderer::new()?;

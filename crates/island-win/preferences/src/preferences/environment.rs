@@ -12,11 +12,14 @@ use island_core::{
     ReducedMotionPolicy, Spacing,
     prefs::{
         PluginHealth,
-        window::{AppUpdate, Open, Snapshot, ThemeChoice, ThemeStatus, UpdateStage},
+        window::{AppUpdate, FontChoice, Open, Snapshot, ThemeChoice, ThemeStatus, UpdateStage},
     },
     stage::WindowMode,
 };
-use std::sync::{Arc, LazyLock};
+use std::{
+    rc::Rc,
+    sync::{Arc, LazyLock},
+};
 
 mod home_icon {
     macro_rules! outline {
@@ -35,6 +38,7 @@ mod home_icon {
     pub const THEME: &[u8] = outline!(
         "M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 0-4c-2 0-2-3 0-3h4q4 0 4-4c0-4-4-7-9-7ZM7 12h.1M10 8h.1M15 8h.1"
     );
+    pub const FONT: &[u8] = outline!("M3 7V4h18v3M12 4v16M8 20h8");
     pub const MOTION: &[u8] = outline!("M8 6h13M4 12h14M2 18h12");
     pub const HIDE: &[u8] = outline!("M6 17a5 5 0 0 1 1-10h10a5 5 0 0 1 1 10M9 17h1m4 0h1");
     pub const ACTIVITY: &[u8] = outline!("M2 12h5l3-8 4 16 3-8h5");
@@ -654,6 +658,60 @@ impl Panel {
         header
     }
 
+    fn island_font(&self, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        let label = "灵动岛字体";
+        let locked = self.snapshot.config_error.is_some() || self.picking;
+        let current: SharedString = match &self.snapshot.environment.font {
+            None => "跟随主题".into(),
+            Some(FontChoice::System(name)) => name.into(),
+            Some(FontChoice::File(path)) => format!(
+                "文件 · {}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            )
+            .into(),
+        };
+        // 文件和未列出的字族只显示当前值，不写入系统字族列表。
+        let id = key((&current, self.font_names.len()));
+        let options = w.use_keyed_state(("font-options", id), cx, |_, _| {
+            let mut names = vec!["跟随主题".into()];
+            names.extend_from_slice(&self.font_names);
+            let selected = names
+                .iter()
+                .position(|name| name == &current)
+                .unwrap_or_else(|| {
+                    names.push(current);
+                    names.len() - 1
+                });
+            (Rc::<[_]>::from(names), selected)
+        });
+        let (names, selected) = options.read(cx).clone();
+        let select = search_combo(
+            key(label),
+            label,
+            names.clone(),
+            Some(selected),
+            locked,
+            true,
+            cx.processor(move |p, i: usize, _, cx| {
+                let font = (i != 0).then(|| FontChoice::System(names[i].clone().into()));
+                p.send(Command::Font(font), cx);
+            }),
+        )
+        .w(control::MONITOR_COMBO);
+        let file = button("font-file", "选择文件…")
+            .accessibility_label("选择字体文件")
+            .tooltip("直接引用 TTF、OTF、TTC 或 OTC 文件，请保留原文件。")
+            .disabled(locked)
+            .on_click(cx.listener(|p, _, w, cx| p.pick(Pick::Font, w, cx)));
+        home_setting(
+            self.colors,
+            home_icon::FONT,
+            label,
+            Some("选择系统字体或引用本地文件，字号和字重跟随主题。"),
+            row().child(file).child(select),
+        )
+    }
+
     fn window_hide(&self, mode: WindowMode, cx: &Context<Self>) -> Div {
         let c = self.colors;
         let policy = &self.snapshot.environment.hide_policy;
@@ -884,6 +942,7 @@ impl Panel {
     ) -> Div {
         let c = self.colors;
         let banner = self.home_banner(w, cx);
+        let font = self.island_font(w, cx);
         let env = &self.snapshot.environment;
         let locked = self.snapshot.config_error.is_some();
         let position = dock_position(c, env.dock_position, locked, w, cx);
@@ -1057,6 +1116,8 @@ impl Panel {
                 Some(&theme_hint),
                 theme,
             ))
+            .child(setting_divider(c))
+            .child(font)
             .child(setting_divider(c))
             .child(switch(
                 home_icon::HOVER,

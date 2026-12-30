@@ -11,7 +11,7 @@ use island_core::{
     hotkey::{Bindings, CommandTarget, CommandTargets},
     prefs::{
         PluginHealth,
-        window::{Activity, ThemeChoice, ThemeStatus},
+        window::{Activity, FontChoice, ThemeChoice, ThemeStatus},
     },
 };
 use std::{
@@ -101,6 +101,7 @@ pub struct GlobalPreferences {
     pub expand_on_hover: bool,
     pub monitor_policy: MonitorPolicy,
     pub theme: ThemeChoice,
+    pub font: Option<FontChoice>,
     pub dock_position: DockPosition,
     pub scale: IslandScale,
     pub spacing: Spacing,
@@ -403,6 +404,7 @@ impl Diagnostics {
             alert_sound: found.alert_sound.clone(),
             monitor_policy: found.monitor_policy,
             theme: found.theme.clone(),
+            font: found.font.clone(),
             dock_position: found.dock_position,
             scale: found.scale,
             spacing: found.spacing,

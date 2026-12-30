@@ -14,7 +14,10 @@ use island_core::{
     AutoHideDelay, DockPosition, IslandScale, MinimalThreshold, MonitorPolicy, Spacing,
     arbiter::PluginPolicy,
     hotkey::Bindings,
-    prefs::{PluginIcon, SettingValue, SettingsSchema, window::ThemeChoice},
+    prefs::{
+        PluginIcon, SettingValue, SettingsSchema,
+        window::{FontChoice, ThemeChoice},
+    },
     stage::{HidePolicy, ReducedMotionPolicy},
 };
 use mlua::{IntoLua, Lua, Table, Value};
@@ -96,6 +99,7 @@ pub struct Discovery {
     pub expand_on_hover: bool,
     pub monitor_policy: MonitorPolicy,
     pub theme: ThemeChoice,
+    pub font: Option<FontChoice>,
     pub dock_position: DockPosition,
     pub scale: IslandScale,
     pub spacing: Spacing,
@@ -329,6 +333,7 @@ pub(crate) fn discover_watching(
             .hotkey()
             .map_err(|error| DiscoveryError::at(&path, error)),
         theme: config.theme,
+        font: config.font,
         alert_sound: config.alert_sound,
         hide_policy: HidePolicy {
             keep_visible_during_activity: config.keep_visible_during_activity.unwrap_or(true),

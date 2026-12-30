@@ -30,6 +30,7 @@ pub struct InputSender {
 
 pub(crate) enum Message {
     Input(Input),
+    Font(Option<Arc<crate::font::UserFont>>),
     ReserveHotkey(Arc<str>, Hotkey, SyncSender<Result<HotkeyStatus, Error>>),
     FinishHotkeys(Option<Bindings>),
 }
@@ -156,7 +157,13 @@ impl InputSender {
     }
 
     pub fn send(&self, input: Input) -> Result<(), Error> {
-        self.enqueue(Message::Input(input))
+        // 在配置转发线程解析文件，窗口只接收准备好的字体集合。
+        self.enqueue(match input {
+            Input::Font(choice) => {
+                Message::Font(crate::font::UserFont::resolve(choice.as_ref(), true))
+            }
+            input => Message::Input(input),
+        })
     }
 
     fn enqueue(&self, input: Message) -> Result<(), Error> {

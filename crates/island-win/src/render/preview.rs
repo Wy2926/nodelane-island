@@ -4,7 +4,7 @@ use super::{
 };
 use island_core::{
     activity::InterruptionLevel,
-    prefs::PreviewResponse,
+    prefs::{PreviewResponse, window::FontChoice},
     stage::preview,
     theme::Theme,
     view::{DecodedImage, Rect},
@@ -20,6 +20,7 @@ use windows::{
 
 pub struct PreviewRenderer {
     layouts: TextLayouts,
+    font: Option<FontChoice>,
     pipeline: Option<Pipeline>,
     theme: Option<Arc<Theme>>,
     desktop: Option<Arc<DecodedImage>>,
@@ -29,6 +30,7 @@ impl PreviewRenderer {
     pub fn new() -> Result<Self> {
         Ok(Self {
             layouts: TextLayouts::new()?,
+            font: None,
             pipeline: None,
             theme: None,
             desktop: None,
@@ -42,6 +44,14 @@ impl PreviewRenderer {
             theme: Some(theme),
             ..Self::new()?
         })
+    }
+
+    pub fn set_font(&mut self, choice: Option<&FontChoice>) {
+        if self.font.as_ref() != choice {
+            self.layouts
+                .set_font(crate::font::UserFont::resolve(choice, false));
+            self.font = choice.cloned();
+        }
     }
 
     pub fn pixels(

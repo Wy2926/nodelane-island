@@ -68,6 +68,7 @@ impl Overlay<'_> {
 
 #[derive(PartialEq)]
 struct MenuLayout {
+    font_revision: u64,
     bounds: Rect,
     radius: f32,
     padding: f32,
@@ -84,8 +85,9 @@ pub(super) struct MenuCache {
 }
 
 impl MenuCache {
-    fn update(&mut self, menu: &MenuSnapshot<'_>) -> bool {
+    fn update(&mut self, menu: &MenuSnapshot<'_>, font_revision: u64) -> bool {
         let layout = MenuLayout {
+            font_revision,
             bounds: menu.bounds,
             radius: menu.radius,
             padding: menu.padding,
@@ -134,7 +136,8 @@ impl Renderer {
         let paint_menu = match overlay {
             Overlay::Ring(_) => false,
             Overlay::Menu(menu) => {
-                self.menu_cache.update(menu) || s.last.as_ref().is_none_or(|c| c.pass != Pass::Menu)
+                self.menu_cache.update(menu, self.layouts.font_revision())
+                    || s.last.as_ref().is_none_or(|c| c.pass != Pass::Menu)
             }
         };
         let slot = match overlay {

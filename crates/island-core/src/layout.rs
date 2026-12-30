@@ -24,6 +24,8 @@ pub trait TextMeasurer {
         None
     }
 
+    fn apply_user_font(&self, _style: &mut ScrollStyle) {}
+
     /// 变宽字体保留首尾时，省略后实际占宽可能不同于尾部截断。
     fn measure_text(&self, text: &Text, max_width: f32, lines: u8) -> Size {
         self.measure(&text.content, text.style, max_width, lines)
@@ -1468,9 +1470,12 @@ impl<'a> Measure<'a> {
                 // 字体属于软换行缓存键，阅读态和原生编辑态要一起切换。
                 if let Some(theme) = &self.theme {
                     style.apply_theme(theme);
-                    if let Some((_, options)) = &mut editor {
-                        Arc::make_mut(options).style = style.clone();
-                    }
+                }
+                self.text.apply_user_font(&mut style);
+                if let Some((_, options)) = &mut editor
+                    && options.style != style
+                {
+                    Arc::make_mut(options).style = style.clone();
                 }
                 // 标题和按钮刷新时保留正文排版，不与另一篇同文的退场图层共享缓存。
                 let lines = if let Some(old) = self.previous_scroll

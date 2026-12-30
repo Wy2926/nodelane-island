@@ -13,7 +13,8 @@ use island_core::{
     hotkey::Bindings,
     prefs::{
         AlertSound, BUILTIN_SOUNDS, ChannelMeta, PluginSound, SettingValue, SettingValues,
-        SettingsSchema, ValidationError, window::ThemeChoice,
+        SettingsSchema, ValidationError,
+        window::{FontChoice, ThemeChoice},
     },
     stage::{HidePolicy, ReducedMotionPolicy},
 };
@@ -41,6 +42,8 @@ pub(super) struct Config {
     pub monitor_policy: MonitorPolicy,
     #[serde(default, deserialize_with = "theme")]
     pub theme: ThemeChoice,
+    #[serde(default, deserialize_with = "font")]
+    pub font: Option<FontChoice>,
     #[serde(default, deserialize_with = "dock_position")]
     pub dock_position: DockPosition,
     #[serde(default, rename = "scale_percent", deserialize_with = "fixed_scale")]
@@ -139,6 +142,22 @@ fn theme<'de, D: serde::Deserializer<'de>>(input: D) -> Result<ThemeChoice, D::E
             .ok_or_else(|| {
                 serde::de::Error::custom("theme 应为 auto、builtin 或 plugin:<插件 ID>")
             }),
+    }
+}
+
+fn font<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<FontChoice>, D::Error> {
+    let name = String::deserialize(input)?;
+    if name.trim().is_empty() || name.contains(char::is_control) {
+        return Err(serde::de::Error::custom("font 不能为空或包含控制字符"));
+    }
+    if Path::new(&name).is_absolute() {
+        Ok(Some(FontChoice::File(name.into())))
+    } else if name.contains(['/', '\\']) {
+        Err(serde::de::Error::custom(
+            "font 引用字体文件时须使用绝对路径",
+        ))
+    } else {
+        Ok(Some(FontChoice::System(name.into())))
     }
 }
 

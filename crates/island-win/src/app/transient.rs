@@ -149,6 +149,7 @@ impl App {
             return Err(Error::Check("transient monitor unavailable"));
         }
         let mut window = Self::on_monitor(self.testing(), target, self.scale)?;
+        window.layouts.set_font(self.layouts.user_font());
         if self.transient_hidden(window.display.rect) {
             return Err(Error::Check("transient monitor hidden"));
         }

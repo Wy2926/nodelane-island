@@ -33,6 +33,7 @@ assert(island.theme.apply {
 ## 生效范围
 
 - 桌面 Island 与 Transient 共用这些角色。普通文字、片段、单行滚动、滚动正文、正文编辑框的阅读态都按同一套度量进行 DirectWrite 排版。分段选项标签使用 `label`，宿主右键菜单使用 `subtitle`。符号和偏好窗口保持各自的字体。
+- 用户选择的[灵动岛字体](../usage.md#自定义字体)优先于角色、主题和正文编辑框的 `font`，其余排版参数不变。默认「跟随主题」沿用上述字族规则。主题和插件的 `font` 仍只接受本机字族名。
 - `metric`、`kpi` 和 `caption` 保留 OpenType 等宽数字特性 `tnum`。数字滚动使用排版得到的字格。字体需要提供等宽数字才能保证换字时宽度不变。
 - [`ui.text_editor`](views/content.md#正文编辑框) 指定的 `font_size` 是它的基准字号。主题的角色字号可替换它，角色倍率则相对它缩放。主题没有可用字族时保留编辑框原有字族。激活后，Windows 原生 EDIT 沿用解析后的字号和字重，按屏幕 DPI 取整；字距、行距、缺字回退和折行由系统决定，可能与阅读态略有差异。
 - **仅原生 EDIT 有字族名容量限制**：GDI 的 `LOGFONTW.lfFaceName` 共 32 个 UTF-16 单元，需留一个单元给结尾 NUL。主题选中的字族名超过 31 个单元时，激活期间回退到系统自带的 `Segoe UI`，不会截取前缀或拆开代理对。阅读态继续使用完整字族名。此规则也适用于开启 [`editor_composite`](theme-editor.md) 的主题。

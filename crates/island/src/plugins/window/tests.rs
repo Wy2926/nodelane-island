@@ -1069,6 +1069,51 @@ fn installed_window_tracks_sessions_previews_and_shared_writes() -> Result<()> {
 }
 
 #[test]
+fn font_choice_reaches_the_stage_and_resets_without_copying_the_file() -> Result<()> {
+    use island_core::prefs::window::FontChoice;
+
+    isolated_window(|controls, dir| {
+        let config = dir.join("config.toml");
+        fs::write(&config, "font = 'Consolas'\n# 保留\n")?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let runtime = Arc::new(start_runtime(move |input| match input {
+            Input::Font(choice) => tx.send(choice).is_ok(),
+            _ => true,
+        })?);
+        let mut window = Window::connect(controls, runtime.clone())?;
+        let received = || rx.recv_timeout(Duration::from_secs(5));
+        let system = Some(FontChoice::System("Consolas".into()));
+        assert_eq!(received()?, system);
+        until(&mut window, |s| s.environment.font == system);
+        let invalid = dir.join("无效.ttf");
+        fs::write(&invalid, "invalid font")?;
+        for bad in [
+            FontChoice::File(invalid),
+            FontChoice::System("Island absent family".into()),
+        ] {
+            assert!(window.dispatch(Command::Font(Some(bad))).is_err());
+            assert_eq!(island_script::discover(&dir)?.font, system);
+        }
+        let fonts = PathBuf::from(env::var_os("WINDIR").unwrap()).join("Fonts");
+        let path = dir.join("本地 字体.ttf");
+        fs::copy(fonts.join("consola.ttf"), &path)?;
+        for choice in [Some(FontChoice::File(path)), system, None] {
+            window.dispatch(Command::Font(choice.clone()))?;
+            assert_eq!(received()?, choice);
+            until(&mut window, |s| s.environment.font == choice);
+            runtime.writers.config.flush()?;
+            assert_eq!(island_script::discover(&dir)?.font, choice);
+        }
+        let saved = fs::read_to_string(config)?;
+        assert!(saved.contains("# 保留"));
+        assert!(!saved.parse::<toml::Table>()?.contains_key("font"));
+        drop(window);
+        Arc::into_inner(runtime).unwrap().supervisor.shutdown()?;
+        Ok(())
+    })
+}
+
+#[test]
 fn theme_window_persists_the_choice_and_last_slider_value() -> Result<()> {
     use island_core::prefs::window::{ThemeChoice, ThemeStatus};
 
