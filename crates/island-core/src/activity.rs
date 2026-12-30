@@ -326,7 +326,7 @@ pub struct ActivityViews {
     pub compact_leading: Option<View>,
     pub compact_trailing: Option<View>,
     pub compact_vertical: Option<View>,
-    /// 仅在侧边没有可用呈现时使用，不参与横向精简。
+    /// 用于更多行和侧边回退，不参与横向精简。
     pub plugin_icon: Option<View>,
     pub minimal: Option<View>,
     /// 胶囊主体背景，铺满该 Activity 所在胶囊的实时轮廓；多单元胶囊取首个提供者。
@@ -337,6 +337,12 @@ pub struct ActivityViews {
 }
 
 impl ActivityViews {
+    pub(crate) fn plugin_icon(&self) -> View {
+        self.plugin_icon
+            .clone()
+            .unwrap_or_else(|| View::symbol("\u{eca5}"))
+    }
+
     pub(crate) fn compact_mode(&self) -> Option<CompactMode> {
         self.compact_override
             .map(|o| o.mode)

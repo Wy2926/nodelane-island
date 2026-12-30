@@ -122,6 +122,13 @@ impl<M: TextMeasurer> Stage<M> {
                 if matches!(s.owner, Owner::Overflow(_)) {
                     // 更多入口只有点组自身变亮，任何模式都不绘制按钮底。
                     segment.surface_alpha = 0.;
+                } else if blob.more() {
+                    // 行内的悬停底色和焦点环不越过行界。
+                    let inset = self
+                        .metrics()
+                        .segment_inset
+                        .min(segment.rect.capsule_radius());
+                    segment.rect = segment.rect.outset(-inset);
                 }
                 segment
             })
@@ -184,17 +191,18 @@ impl<M: TextMeasurer> Stage<M> {
     }
 
     pub(super) fn owners(&self, a: Anchor) -> Vec<Owner> {
-        if let Anchor::More(_, row) = a {
-            let s = &self.selectors[&a.parent()];
-            return vec![Owner::Activity(s.rows()[usize::from(row)].clone())];
-        }
         // 竖排的 peek 在内侧单独附着，不参与胶囊的密度和轮换焦点计算。
         let members = self.arbiter.decision().members(a);
         let skip = self.vertical(a) && matches!(members.first(), Some(Owner::Alert(_)));
         members[usize::from(skip)..].to_vec()
     }
 
-    fn segment_plan(&mut self, owner: Owner, form: Form, c: &CapsuleMetrics) -> SegmentPlan {
+    pub(super) fn segment_plan(
+        &mut self,
+        owner: Owner,
+        form: Form,
+        c: &CapsuleMetrics,
+    ) -> SegmentPlan {
         let mut plan = SegmentPlan {
             layout: self.layout_for(&owner, form, None, c),
             accent: self.accent(&owner),
@@ -282,14 +290,9 @@ impl<M: TextMeasurer> Stage<M> {
                 Anchor::Detached(_) => c
                     .detached_reserve
                     .map_or(viewport.detached_limit(), |r| work.width - r),
-                Anchor::More(..) => viewport.dock_limit(),
+                Anchor::More(..) => unreachable!("更多行单独排版"),
             };
-            let mut limit = limit.max(c.minimum().width).min(available(work.width));
-            if matches!(anchor, Anchor::More(..)) && self.vertical(anchor.parent()) {
-                // 侧边更多列表仍横排，但不能侵占竖向锚点及其附着净距。
-                limit = limit
-                    .min((available(work.width) - c.compact_height - c.attachment_gap).max(1.));
-            }
+            let limit = limit.max(c.minimum().width).min(available(work.width));
             (work.width, limit, available(work.height))
         };
         let threshold = self
@@ -302,19 +305,29 @@ impl<M: TextMeasurer> Stage<M> {
             vertical: side,
             metrics: c.constrained(limit, cross, side),
         };
-        // 三点紧跟按需项；展开正文时移除入口，避免妨碍锚点吸收。
-        let selector = if anchor == Anchor::Dock
-            && self.arbiter.allows_anchor_click(anchor)
-            && self.arbiter.demand_candidates().len() > self.arbiter.on_demand().len()
-            && let Some(id) = self.arbiter.on_demand().last()
-            && !matches!(expanded, Some((Owner::Activity(owner), _)) if owner == id)
-        {
-            owners
-                .iter()
-                .position(|o| matches!(o, Owner::Activity(a) if a == id))
-        } else {
-            None
-        };
+        let selector = anchor == Anchor::Dock
+            && self.preview.is_none()
+            && !self.arbiter.hidden()
+            && (self.more_pinned || !self.arbiter.demand_candidates().is_empty());
+        if selector && owners.is_empty() {
+            let c = &budget.metrics;
+            let mut entry = self.segment_plan(Owner::Overflow(anchor), Form::Selector, c);
+            let diameter = c.idle_height.min(c.idle_width).min(entry.layout.size.width);
+            let offset = (c.idle_width - diameter) * 0.5;
+            let (size, center) = if side {
+                (
+                    Size::new(c.idle_height, c.idle_width),
+                    Point::new(0., offset),
+                )
+            } else {
+                (
+                    Size::new(c.idle_width, c.idle_height),
+                    Point::new(offset, 0.),
+                )
+            };
+            entry.rect = Rect::around(center, Size::new(diameter, diameter));
+            return (vec![entry], size);
+        }
         // 撕出的单元在断桥前保留原 Minimal，换向也不提前撑开。
         let minimal = self.preview == Some(Presentation::Minimal)
             || self
@@ -326,7 +339,7 @@ impl<M: TextMeasurer> Stage<M> {
                 owners.pop().expect("单个单元"),
                 expanded,
                 &budget,
-                selector.map(|_| anchor),
+                selector.then_some(anchor),
                 minimal,
             )
         } else {
@@ -338,11 +351,11 @@ impl<M: TextMeasurer> Stage<M> {
                         .as_ref()
                         .is_some_and(|(id, _)| *id == BlobId::Anchor(anchor))
             });
-            let mut plans = Vec::with_capacity(owners.len() + usize::from(selector.is_some()));
+            let mut plans = Vec::with_capacity(owners.len() + usize::from(selector));
             let mut pointed = None;
             if !owners.is_empty() {
                 let opened = expanded.map(|(o, _)| o);
-                let mut focus = self.focus_index(anchor, &owners, opened);
+                let focus = self.focus_index(anchor, &owners, opened);
                 pointed = peek.map(|origin| (origin, owners[focus].clone()));
                 let count = owners.len();
                 for (i, owner) in owners.into_iter().enumerate() {
@@ -351,17 +364,16 @@ impl<M: TextMeasurer> Stage<M> {
                     } else if side {
                         Form::vertical(budget.limit - 2. * budget.metrics.segment_inset)
                     } else {
-                        Form::segment(i == 0, i + 1 == count && selector != Some(i), budget.limit)
+                        Form::segment(i == 0, i + 1 == count && !selector, budget.limit)
                     };
                     plans.push(self.segment_plan(owner, form, &budget.metrics));
-                    if selector == Some(i) {
-                        plans.push(self.segment_plan(
-                            Owner::Overflow(anchor),
-                            Form::Selector,
-                            &budget.metrics,
-                        ));
-                        focus += usize::from(i < focus);
-                    }
+                }
+                if selector {
+                    plans.push(self.segment_plan(
+                        Owner::Overflow(anchor),
+                        Form::Selector,
+                        &budget.metrics,
+                    ));
                 }
                 if plans.len() > 1 {
                     if !side {
@@ -679,8 +691,9 @@ impl<M: TextMeasurer> Stage<M> {
                 && Some(&p.owner) != temporary.as_ref()
                 && matches!(p.owner, Owner::Activity(_))
         };
-        if let Some(i) = plans.iter().position(|p| p.form == Form::Selector) {
-            let extra = budget.length(plans[i].layout.size) + c.segment_gap;
+        if let Some(entry) = plans.pop_if(|p| p.form == Form::Selector) {
+            let i = plans.len();
+            let extra = budget.length(entry.layout.size) + c.segment_gap;
             let body = &mut plans[i - 1];
             let room = budget.length(body.layout.size) - (width - limit);
             if width - extra <= limit
@@ -689,17 +702,16 @@ impl<M: TextMeasurer> Stage<M> {
             {
                 // 原来无需折叠时先截断正文，始终给更多入口留足宽度。
                 self.change_form(body, Form::segment(i == 1, false, room), c);
+                plans.push(entry);
                 return;
             }
-            let entry = plans.remove(i);
             width -= extra;
             if !plans.iter().any(removable) {
                 // 仅剩不可折叠的单元（如 peek 和当前项），在入口以外平分空间。
                 self.share_length(plans, budget, extra);
-                plans.insert(i, entry);
+                plans.push(entry);
                 return;
             }
-            // 已有折叠时只保留右端三点，移出的入口和待命项不计入折叠数。
         }
         let mut end = plans.len();
         let mut count = 0;
@@ -880,33 +892,20 @@ impl<M: TextMeasurer> Stage<M> {
     }
 
     pub(super) fn rotate(&mut self, anchor: Anchor, reverse: bool) {
-        let overflow = self
+        if !self
             .segments(&BlobId::Anchor(anchor))
-            .any(|s| matches!(s.kind, SegmentKind::Overflow(_)));
-        let mut residents = Vec::new();
-        let mut current = None;
-        if overflow {
-            let owners = self.owners(anchor);
-            if owners.is_empty() {
-                return;
-            }
-            let focus = self.focus_index(anchor, &owners, None);
-            if let Owner::Activity(id) = &owners[focus] {
-                current = Some(id.clone());
-            }
-            residents.extend(owners.into_iter().filter_map(|o| match o {
-                Owner::Activity(id)
-                    if anchor != Anchor::Dock || !self.arbiter.on_demand().contains(&id) =>
-                {
-                    Some(id)
-                }
-                _ => None,
-            }));
+            .any(|s| matches!(s.kind, SegmentKind::Overflow(_)))
+        {
+            return;
         }
-        let Some(seat) =
-            self.arbiter
-                .select_seat(anchor, residents, current.as_ref(), reverse, self.now)
-        else {
+        let mut owners = self.owners(anchor);
+        owners.retain(|o| matches!(o, Owner::Activity(_)));
+        if owners.len() < 2 {
+            return;
+        }
+        let focus = self.focus_index(anchor, &owners, None);
+        let next = navigation::cycle(Some(focus), owners.len(), reverse);
+        let Owner::Activity(id) = owners.swap_remove(next) else {
             return;
         };
         self.hold_wheel(anchor);
@@ -915,22 +914,19 @@ impl<M: TextMeasurer> Stage<M> {
         {
             b.nudge.target = if reverse { -6. } else { 6. };
         }
-        self.focus_seat(anchor, seat);
+        self.focus_seat(anchor, id);
         self.sync(Some(anchor));
     }
 
-    pub(super) fn focus_seat(&mut self, anchor: Anchor, seat: WheelSeat) {
+    pub(super) fn focus_seat(&mut self, anchor: Anchor, id: ActivityId) {
         self.stationary_wheel = true;
         self.density_hover = None;
         self.peek_origin = None;
-        match seat {
-            // 临时单元的焦点随 Arbiter 归还，不能在切回常驻后复活。
-            WheelSeat::Activity(id) if !self.arbiter.on_demand().contains(&id) => {
-                self.focus.insert(anchor, id);
-            }
-            _ => {
-                self.focus.remove(&anchor);
-            }
+        // 临时单元的焦点随 Arbiter 归还。
+        if self.arbiter.on_demand().contains(&id) {
+            self.focus.remove(&anchor);
+        } else {
+            self.focus.insert(anchor, id);
         }
         if !self.placements.is_empty() {
             self.update_parking();

@@ -155,7 +155,7 @@ fn implicit_channels_wrong_kind_and_independent_defaults_resolve_before_display(
 }
 
 #[test]
-fn temporary_activity_reenters_and_can_detach_while_wheel_cooldown_never_wakes_host() {
+fn temporary_activity_reenters_and_can_detach_without_dock_wheel_rotation() {
     let work = Rect::new(0., 0., 800., 600.);
     let viewport = Viewport {
         monitor: work,
@@ -183,17 +183,13 @@ fn temporary_activity_reenters_and_can_detach_while_wheel_cooldown_never_wakes_h
     stage.handle(Input::Up(dock), ms(0));
     assert_eq!(stage.arbiter().decision().dock, [Owner::Activity(id("b"))]);
     stage.handle(wheel.clone(), ms(10));
-    assert_eq!(stage.arbiter().decision().dock, [Owner::Activity(id("a"))]);
-    stage.handle(wheel.clone(), ms(149));
-    assert_eq!(stage.arbiter().decision().dock, [Owner::Activity(id("a"))]);
+    assert_eq!(stage.arbiter().decision().dock, [Owner::Activity(id("b"))]);
     assert_eq!(stage.arbiter().next_deadline(), None);
-    stage.handle(wheel.clone(), ms(150));
-    assert!(stage.arbiter().decision().dock.is_empty());
     stage.handle(
         Input::Command(activity(id("resident"), "default", 10)),
         ms(200),
     );
-    stage.handle(wheel.clone(), ms(290));
+    stage.handle(wheel, ms(290));
     assert_eq!(
         stage.arbiter().decision().dock,
         [id("resident"), id("b")].map(Owner::Activity)
@@ -209,7 +205,7 @@ fn temporary_activity_reenters_and_can_detach_while_wheel_cooldown_never_wakes_h
         stage.arbiter().decision().dock,
         [Owner::Activity(id("resident"))]
     );
-    stage.handle(wheel, ms(7001));
+    stage.handle(Input::OpenActivity(id("b"), true), ms(7001));
     stage.handle(
         Input::Restore(DetachedGroup {
             members: vec![id("b")],

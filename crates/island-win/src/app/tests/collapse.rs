@@ -844,7 +844,7 @@ fn navigation_exposes_only_the_focused_control_to_msaa() -> Result<(), Error> {
 fn only_the_navigation_shortcut_takes_keyboard_focus_on_demand() -> Result<(), Error> {
     use island_core::{
         HotkeyConfig,
-        hotkey::{CommandTarget, NAVIGATION, PAUSE},
+        hotkey::{CommandTarget, MORE, NAVIGATION, PAUSE},
     };
     desktop_fixture(
         vec![],
@@ -963,6 +963,14 @@ fn only_the_navigation_shortcut_takes_keyboard_focus_on_demand() -> Result<(), E
             assert!(!app.stage.navigating() && !app.stage.more_open());
             assert!(app.stage.focused_button().is_none() && app.keyboard_focus.is_none());
             assert_eq!(keyboard::foreground_window(), external.window);
+
+            app.configure_hotkeys(Bindings::from([(MORE.into(), config)]), &rx);
+            for open in [true, false] {
+                send(app, WM_HOTKEY, 1, data)?;
+                assert_eq!(app.stage.more_open(), open);
+                assert!(app.keyboard_focus.is_none() && !app.stage.navigating());
+                assert_eq!(keyboard::foreground_window(), external.window);
+            }
 
             // 岛上点击无需快捷键授权；已展开时再次请求保持展开。
             for _ in 0..2 {
@@ -2232,6 +2240,12 @@ fn auto_hide_does_not_reopen_a_narrow_dock_under_a_stationary_pointer() -> Resul
             let Input::Command(HostCommand::Upsert(mut item)) = activity("fit", 1) else {
                 unreachable!()
             };
+            // 常驻三点也占宽度，使用小尺寸主题保留本例所需的窄 Dock。
+            let mut theme = island_core::theme::Theme::default();
+            theme.layout.capsule.compact_height = 22.;
+            theme.layout.capsule.compact_padding_x = Some(4.);
+            app.stage
+                .handle(Input::Theme(Some(theme.into())), Duration::ZERO);
             let leading = item.views.compact_leading.as_mut().unwrap();
             leading.common.frame.width = island_core::view::Width::Fit;
             app.stage

@@ -151,7 +151,7 @@ core 的 Arbiter 按常驻胶囊分别决定锚点层与展开层。Dock 是未�
 - **Alert**：按插件身份跟随可用的脱离活动，没有时归 Dock。宿主提示固定在 Dock。各组独立排队、抢占和计时，悬停只暂停命中的 banner。同 `id` 原地更新，锚点变更与结束规则见 [ADR-0008](adr/0008-display-model-channels-attached-expansion.md#channel)。
 - **拖动与合体**：左键拖单元撕出 Activity，左键拖单单元 Detached Blob 直接平移。右键或 `Alt`+左键整条移动，静止右键打开菜单。Dock 和 Detached Blob 均可自由停放，以指针所在屏判断吸附。松手时 Dock 保存预览位置；Detached Blob 优先与 Dock 或另一静止 Detached Blob 按目标主轴合体。Alert 不可拖动。几何与时序见视觉规格 2.6 节。
 - **Placement**：按停放顺序持久化每组的显示器标识、工作区归一化坐标 `(fx, fy)`、可选吸附边 `edge`、任务栏标记 `taskbar` 及其内部有序 `ActivityId` 列表，由持久化线程读写 `%LOCALAPPDATA%\Island\state\placement.toml`。每次松手或融合时立即写入一次，UI 线程只投递消息。无 `edge` 时自由停放；无屏幕标识或原屏离线时回退到主屏，接回原屏可恢复；合入 Dock 即清除其 Placement。
-- Activity 默认单击展开，可在[偏好](design/preferences.md#布局与导航)中开启「鼠标停留时展开」。切换同胶囊内的单元时，展开体沿主轴移动。每组[更多](design/visual-and-motion.md#31-dock-按需唤出与更多)逐行展示本组折叠项的真实 Compact，点行正文在原组展开。仅 Dock 补入未显示的按需项，与单击 Idle 和 Dock 滚轮共用候选和顺序。
+- Activity 默认单击展开，可在[偏好](design/preferences.md#布局与导航)中开启「鼠标停留时展开」。切换同胶囊内的单元时，展开体沿主轴移动。每组[更多](design/visual-and-motion.md#31-dock-按需唤出与更多)按活动逐行显示插件图标、名称和生效的快捷键，点击整行在原组展开。仅 Dock 补入未显示的按需项。
 - [滚动正文](plugin-api/views/content.md#滚动正文)按发布身份、插件代次与 Key 区分文档，以首行字节位置和行内进度恢复阅读位置。先索引显式换行，在快照同步或输入时由 DirectWrite 精排当前视口、目标视口与弹簧行程。远跳分批处理，绘制复用行布局，静止零唤醒。
 
 ## 插件运行时

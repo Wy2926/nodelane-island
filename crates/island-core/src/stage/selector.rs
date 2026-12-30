@@ -1,7 +1,9 @@
 use super::*;
+use crate::view::{TextStyle, View};
 
 // 每个簇都为锚点和正在交接的展开体各留一位。
 const MAX_ROWS: usize = scene::MAX_CLUSTER_BLOBS - 2;
+const PANEL_WIDTH: f32 = 235.;
 
 #[derive(Default)]
 pub(super) struct Selector {
@@ -19,6 +21,43 @@ impl Selector {
 }
 
 impl<M: TextMeasurer> Stage<M> {
+    pub fn set_activity_hotkeys(&mut self, keys: BTreeMap<ActivityId, crate::Hotkey>) {
+        if self.activity_hotkeys != keys {
+            self.activity_hotkeys = keys;
+            self.cache
+                .retain(|k, _| !matches!(k.form, Form::Compact(CompactKind::More, _)));
+            if self.more_open() {
+                self.sync(None);
+            }
+        }
+    }
+
+    pub(super) fn more_views(
+        &self,
+        id: &ActivityId,
+        views: &ActivityViews,
+        gap: f32,
+    ) -> ActivityViews {
+        let mut icon = views.plugin_icon();
+        icon.common.shrink = false;
+        let name = View::text(self.arbiter.plugin_name(&id.plugin), TextStyle::Label);
+        let key = self.activity_hotkeys.get(id).map(ToString::to_string);
+        ActivityViews {
+            compact_leading: Some(View::hstack(gap, vec![icon, name])),
+            compact_trailing: Some(View::text(
+                key.as_deref().unwrap_or("—"),
+                TextStyle::Caption,
+            )),
+            ..Default::default()
+        }
+    }
+
+    /// 主窗口常驻入口，即使当前没有可选活动。预览和临时窗口不预留这个位置。
+    pub fn pin_more(&mut self) {
+        self.more_pinned = true;
+        self.sync(None);
+    }
+
     pub fn more_open(&self) -> bool {
         !self.selectors.is_empty()
     }
@@ -33,11 +72,44 @@ impl<M: TextMeasurer> Stage<M> {
         })
     }
 
+    pub(super) fn has_more(&self, anchor: Anchor) -> bool {
+        anchor == Anchor::Dock
+            && self.arbiter.demand_candidates().len() > self.arbiter.on_demand().len()
+            || self
+                .segments(&BlobId::Anchor(anchor))
+                .any(|s| matches!(s.kind, SegmentKind::Overflow(_)))
+    }
+
+    pub(super) fn toggle_dock_more(&mut self) {
+        let anchor = Anchor::Dock;
+        if self.pointer_captured()
+            || self.editing()
+            || self.menu_open()
+            || self.is_transient()
+            || !self.arbiter.allows_anchor_click(anchor)
+        {
+            return;
+        }
+        if self.auto_hide(anchor).is_bar() {
+            self.wake_anchor(anchor);
+            self.sync(None);
+        }
+        self.toggle_more(anchor, None);
+        if self.more_open_at(anchor) {
+            self.awaiting_pointer
+                .insert(anchor, Owner::Overflow(anchor));
+            self.hold_reading();
+        }
+    }
+
     pub(super) fn toggle_more(&mut self, anchor: Anchor, point: Option<Point>) {
         let anchor = anchor.parent();
         if self.more_open_at(anchor) {
             self.close_at(anchor);
-        } else if self.arbiter.allows_anchor_click(anchor) {
+        } else if self.arbiter.allows_anchor_click(anchor) && self.has_more(anchor) {
+            if self.has_transient_at(anchor) {
+                self.dismiss_transient(self.now);
+            }
             self.stationary_click = point.map(|p| (BlobId::Anchor(anchor), p));
             self.arbiter.open_more(anchor, self.now);
             // 给每组预留连续的行 Z 序，交叠时后打开的列表优先。
@@ -126,22 +198,32 @@ impl<M: TextMeasurer> Stage<M> {
         let left = edge == Some(DockEdge::Left);
         let viewport = self.anchor_viewport(parent);
         let work = viewport.work;
-        let c = self.metrics();
-        let gap = c.attachment_gap;
-        let height = c.compact_height.min((work.height - 16.).max(1.));
-        let row_step = height + gap;
+        let mut c = self.metrics();
+        let row_step = c
+            .compact_height
+            .min((work.height - 2. * crate::TOP_MARGIN).max(1.));
+        // 相邻行的圆角重叠成直边，保留各行独立的内容、手势与导航身份。
+        let radius = row_step * 0.25;
+        let available = work.width - 2. * crate::TOP_MARGIN - if side { base.width } else { 0. };
+        let width = PANEL_WIDTH
+            .min(ExpandedSize::width_limit(viewport.monitor.width))
+            .min(available)
+            .max(1.);
+        if width < PANEL_WIDTH {
+            c.compact_padding_x.get_or_insert(6.);
+        }
+        let size = Size::new(width, row_step + 2. * radius);
         let cy = base.midpoint().y + entry.rect.midpoint().y;
         let count = choices.len().min(MAX_ROWS);
         let (bottom, room) = if side {
             // 首行向内，沿锚点钳制后的中心决定其余行伸向哪一侧。
-            let size = Size::new(c.minimum().width, height);
-            let first = viewport.side_rect(base, cy, size, left, false, gap);
+            let first = viewport.side_rect(base, cy, size, left, false, -radius);
             let above = first.y - work.y - crate::TOP_MARGIN;
             let below = work.bottom() - crate::TOP_MARGIN - first.bottom();
             (above > below, row_step + above.max(below))
         } else {
-            let above = base.y.min(work.bottom() + gap) - work.y - crate::TOP_MARGIN;
-            let below = work.bottom() - crate::TOP_MARGIN - base.bottom();
+            let above = base.y.min(work.bottom()) - work.y - crate::TOP_MARGIN - radius;
+            let below = work.bottom() - crate::TOP_MARGIN - base.bottom() - radius;
             // 自由停放优先向下；放不下整列时选余量较大的一侧，避免列表越界。
             let up = match edge {
                 None => below < row_step * count as f32 && above > below,
@@ -166,7 +248,7 @@ impl<M: TextMeasurer> Stage<M> {
             s.choices = choices;
             s.up = bottom;
         }
-        // 第零行总是紧邻三点，液桥和朗读顺序不变，只镜像生长方向和翻行提示。
+        // 第零行总是紧邻三点，向上展开时镜像生长方向和翻行提示。
         let has_prev = s.top > 0;
         let has_next = s.top + visible < s.choices.len();
         let order = s.order;
@@ -188,47 +270,56 @@ impl<M: TextMeasurer> Stage<M> {
                 1.,
             )
         };
+        let mut rect = if side {
+            viewport.side_rect(base, cy, size, left, false, -radius)
+        } else {
+            let y = if bottom {
+                base.y.min(work.bottom()) + radius - size.height
+            } else {
+                base.bottom() - radius
+            };
+            let mut panel = viewport.fit_rect(base.right() - width, y, size);
+            if base.y >= work.bottom() {
+                panel.y = work.bottom() - size.height;
+            }
+            panel
+        };
         let mut rows = Vec::with_capacity(visible);
         let step = if bottom { -row_step } else { row_step };
         for i in 0..visible {
             let anchor = parent.row(i as u8);
-            let (mut segments, size) = self.capsule(anchor, self.owners(anchor), None);
+            let id = self.selectors[&parent].rows()[i].clone();
+            let mut row = self.segment_plan(
+                Owner::Activity(id),
+                Form::compact(CompactKind::More, width),
+                &c,
+            );
+            row.rect = Rect::around(Point::default(), row.layout.size);
             let prev = i == 0 && has_prev;
             let next = i + 1 == visible && has_next;
             let (up, down) = if bottom { (next, prev) } else { (prev, next) };
             if up || down {
                 layout::more_hint(
-                    Arc::make_mut(&mut segments[0].layout),
+                    Arc::make_mut(&mut row.layout),
                     up,
                     down,
                     c.compact_padding_x.unwrap_or(12.),
                     &self.measurer,
                 );
             }
-            // 各行独立对齐三点。靠边时若按最宽行整体内移，窄行会离开入口、断开液桥。
-            let mut rect = if side {
-                viewport.side_rect(base, cy, size, left, false, gap)
-            } else {
-                let mut rect =
-                    viewport.attached_rect_with_gap(base, origin.midpoint().x, size, false, gap);
-                if bottom {
-                    rect.y = work.bottom().min(base.y - gap) - size.height;
-                }
-                rect
-            };
-            rect.y += step * i as f32;
             rows.push(Target {
                 id: BlobId::Anchor(anchor),
                 taskbar_slot: None,
-                segments,
+                segments: vec![row],
                 rect,
-                radius: rect.capsule_radius(),
+                radius,
                 origin: Some(origin),
                 absorbed: false,
                 anchor: false,
                 z: (3, order + i as u64 + 1),
                 stroke: None,
             });
+            rect.y += step;
         }
         Some(rows)
     }

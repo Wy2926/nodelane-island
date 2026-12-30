@@ -58,7 +58,7 @@ local bottom = island.ui.pager {
 
 ### 从 Compact 直达某一页
 
-可选的 `open_from` 将 Compact 图元的显式 Key 映射到页根 Key。两端均为不含 NUL 的非空白字符串。单击或鼠标停留展开时，宿主按实际命中的 Compact 定位，包括侧边竖排、横向读数和更多行。有效映射优先于 `initial_page`；未命中、目标页不存在或键盘展开时使用 `initial_page`（默认第一页）。按钮优先处理点击，拖动仍按原手势处理。
+可选的 `open_from` 将 Compact 图元的显式 Key 映射到页根 Key。两端均为不含 NUL 的非空白字符串。单击或鼠标停留展开时，宿主按实际命中的 Compact 定位，包括侧边竖排和横向读数。有效映射优先于 `initial_page`。从更多行或键盘展开、未命中或目标页不存在时使用 `initial_page`（默认第一页）。按钮优先处理点击，拖动仍按原手势处理。
 
 ```lua
 local ui, act = island.ui

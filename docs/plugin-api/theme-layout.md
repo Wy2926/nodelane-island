@@ -52,7 +52,7 @@ assert(island.theme.apply {
 
 省略预留量时沿用[内置窄屏预算](../design/visual-and-motion.md)。显式指定时，从本屏工作区宽度扣除一次预留量，尽量保留 `compact_min_width`，同时两端各留至少 8 DIP。设为 `0` 可用到这两条边距。预留量不改变竖排、更多列表和任务栏内的预算。
 
-横排单单元遇到单 Slot 根 View 的 `frame.w = "fit"` 或展开迁移时，可收窄到 `compact_height`。Activity 显式设置 `compact.max_width` 时以该值替代常规上限，下限取 `compact_height`。多单元先回收额外宽度，再按用户设置触发精简。只有可见且能节省主轴长度的 Minimal 才参与精简。横排用宽度、竖排用高度计算节省量，另一轴受胶囊内框限制。更多列表每行按单单元 Compact 排版。
+横排单单元遇到单 Slot 根 View 的 `frame.w = "fit"` 或展开迁移时，可收窄到 `compact_height`。Activity 显式设置 `compact.max_width` 时以该值替代常规上限，下限取 `compact_height`。多单元先回收额外宽度，再按用户设置触发精简。只有可见且能节省主轴长度的 Minimal 才参与精简。横排用宽度、竖排用高度计算节省量，另一轴受胶囊内框限制。更多列表由宿主统一排版，插件的 `compact.max_width` 只影响面板外的 Compact。
 
 底部任务栏两端的实测空隙分别计算。宽度至少为 `compact_min_width + 16`、高度至少为 `compact_height` 才能入槽。两端各留 8 DIP，其余宽度全部可用，多单元没有额外槽宽上限。例如最小宽 96、高 24 的主题可进入 112 × 24 DIP 的空隙；上例最小宽 196、高 44，需要 212 × 44 DIP。切换主题或系统按钮挤占空间时，放不下的胶囊立即退到同侧工作区，空间恢复后回位。
 

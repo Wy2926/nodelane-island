@@ -39,7 +39,7 @@ fn short_side() -> Host {
 }
 
 #[test]
-fn side_overflow_stays_reachable_when_focus_leaves_the_expanded_slot() {
+fn side_overflow_stays_reachable_when_wheel_keeps_the_expanded_slot() {
     let mut h = short_side();
     for (name, priority) in [("first", 3), ("second", 2), ("last", 1)] {
         let mut s = snapshot(name, priority);
@@ -56,7 +56,7 @@ fn side_overflow_stays_reachable_when_focus_leaves_the_expanded_slot() {
     });
     h.ticks(180);
     let more = h.stage.segments(&DOCK).last().unwrap();
-    assert_eq!(more.kind, SegmentKind::Overflow(1));
+    assert_eq!(more.kind, SegmentKind::Overflow(2));
     let dock = h.blob(&DOCK).contour.rect();
     assert!(dock.y >= 8. && dock.bottom() <= 232., "{dock:?}");
     assert_eq!(
@@ -1188,7 +1188,7 @@ fn taskbar_wheel_and_auto_hide_keep_every_frame_inside_the_hit_slot() {
                 delta,
             });
             check(&mut h, 180);
-            assert_ne!(h.stage.segments(&DOCK).next().unwrap().owner, &first);
+            assert_eq!(h.stage.segments(&DOCK).next().unwrap().owner, &first);
         }
         h.input(Input::Leave);
         h.input(Input::AutoHideDock(true));

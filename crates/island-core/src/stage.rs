@@ -34,7 +34,7 @@ pub use visibility::{Foreground, HidePolicy, WindowMode};
 use crate::{
     COLLAPSE_DELAY, HOVER_DELAY, LEAVE_MARGIN,
     activity::*,
-    arbiter::{Arbiter, Notice, Owner, PluginPolicy, Visibility, WheelSeat},
+    arbiter::{Arbiter, Notice, Owner, PluginPolicy, Visibility},
     content::{Content, ContentPlan, DrawCommand},
     geometry::{
         BLEED, BRIDGE_GAP, Contour, DROP_MARGIN, DockEdge, DockPosition, MIN_COMPACT, Point,
@@ -206,6 +206,7 @@ pub enum Input {
     ExpandActivity(ActivityId, u64, PublicationLifetime),
     /// 自动入口切换展开状态，插件操作只展开；两者都不启动键盘导航。
     OpenActivity(ActivityId, bool),
+    ToggleMore,
     Viewport(Viewport),
     /// 每次定位权交接都撤销旧代的临时落点。
     PositionProvider(Option<(Arc<str>, u64)>),
@@ -536,6 +537,7 @@ pub struct Stage<M> {
     // 单单元和同舱单元的内边距不同。每个活动只记当前 width_key 的两个值。
     compact_widths: HashMap<ActivityId, [f32; 2]>,
     more: Arc<Layout>,
+    activity_hotkeys: BTreeMap<ActivityId, crate::Hotkey>,
     // 文件顺序就是停放顺序，与插件上线顺序及临时的绘制层级无关。
     placements: Vec<(GroupId, DetachedGroup)>,
     parks: BTreeMap<GroupId, Park>,
@@ -569,6 +571,7 @@ pub struct Stage<M> {
     drag: Option<Drag>,
     dock_drag: Option<DockDrag>,
     menu: Option<Menu>,
+    more_pinned: bool,
     selectors: BTreeMap<Anchor, Selector>,
     navigation: Option<Navigation>,
     editor: Option<(Hit, Option<Point>)>,
@@ -597,6 +600,7 @@ impl<M: TextMeasurer> Stage<M> {
     pub fn new(viewport: Viewport, reduced_motion: bool, measurer: M) -> Self {
         let mut s = Self {
             more: Arc::new(layout::more(&measurer, 26.)),
+            activity_hotkeys: BTreeMap::new(),
             measurer,
             theme_source: None,
             theme_environment: None,
@@ -653,6 +657,7 @@ impl<M: TextMeasurer> Stage<M> {
             drag: None,
             dock_drag: None,
             menu: None,
+            more_pinned: false,
             selectors: BTreeMap::new(),
             navigation: None,
             editor: None,
@@ -979,6 +984,7 @@ impl<M: TextMeasurer> Stage<M> {
                 | Input::CancelInteraction
                 | Input::EndNavigation
                 | Input::OpenActivity(..)
+                | Input::ToggleMore
                 | Input::Down(..)
                 | Input::Key(_)
                 | Input::BeginNavigation
@@ -989,7 +995,11 @@ impl<M: TextMeasurer> Stage<M> {
         // 新操作优先于尚未兑现的悬停和自动聚焦，包含菜单、翻页等提前消费的输入。
         if matches!(
             input,
-            Input::Down(..) | Input::Key(_) | Input::BeginNavigation | Input::Wheel { .. }
+            Input::Down(..)
+                | Input::Key(_)
+                | Input::BeginNavigation
+                | Input::ToggleMore
+                | Input::Wheel { .. }
         ) {
             self.dwell = None;
             self.pending_editor = None;
@@ -1126,7 +1136,9 @@ impl<M: TextMeasurer> Stage<M> {
             Input::Configure(plugin, p) => {
                 self.wheel_delta = 0;
                 let old_width = self.arbiter.compact_override(&plugin);
-                if old_width != p.compact_width {
+                if old_width != p.compact_width
+                    || self.arbiter.plugin_name(&plugin) != p.name.as_ref().unwrap_or(&plugin)
+                {
                     // 只调整稳定上限时保留本轮记录，布局会按新上限裁切。
                     if old_width.map(|w| w.mode) != p.compact_width.map(|w| w.mode) {
                         self.compact_widths.retain(|id, _| id.plugin != plugin);
@@ -1286,6 +1298,7 @@ impl<M: TextMeasurer> Stage<M> {
             }
             Input::BeginNavigation => self.begin_navigation(),
             Input::OpenActivity(id, toggle) => self.open_activity(id, toggle),
+            Input::ToggleMore => self.toggle_dock_more(),
             Input::EndNavigation => {
                 // 按压和焦点可在不同岛。先锁定本次收起目标，避免重排后追着新焦点关闭别岛。
                 let target = self.more_cancel_target().or_else(|| self.focus_anchor());
@@ -1397,7 +1410,7 @@ impl<M: TextMeasurer> Stage<M> {
         let Some(blob) = self.hover.as_ref().map(|h| h.blob) else {
             return;
         };
-        if self.capturing() || self.pressed.is_some() || !self.allows_input(blob) {
+        if blob.dock() || self.capturing() || self.pressed.is_some() || !self.allows_input(blob) {
             return;
         }
         // 精密滚轮按真实增量阅读，不能用轮换的节流和半格余量。

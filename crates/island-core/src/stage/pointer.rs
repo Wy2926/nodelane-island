@@ -124,8 +124,10 @@ impl<M: TextMeasurer> Stage<M> {
         let mut canvas = None;
         let mut owner = b.owner.clone();
         let body = self.body(&b.id);
-        let multi_segment =
-            matches!(b.id, BlobId::Anchor(_)) && body.is_some_and(|body| body.segments.len() > 1);
+        let multi_segment = matches!(b.id, BlobId::Anchor(_))
+            && body.is_some_and(|body| {
+                body.segments.len() > 1 || matches!(body.owner, Some(Owner::Overflow(_)))
+            });
         if multi_segment {
             let slot = self
                 .segments(&b.id)
@@ -319,7 +321,8 @@ impl<M: TextMeasurer> Stage<M> {
             let press_scale = theme.and_then(|t| t.press_scale).unwrap_or(0.96);
             let hover_scale = theme.and_then(|t| t.hover_scale);
             b.pressed = down;
-            let multi = b.segments.len() > 1;
+            let multi =
+                b.id.more() || b.segments.len() > 1 || matches!(b.owner, Some(Owner::Overflow(_)));
             // 仅实测空隙内允许主题主动放大；预览和避让仍不放大。Body::transform 逐帧约束回弹。
             let taskbar = b.taskbar_slot.is_some()
                 || b.id.dock() && self.dock_position.taskbar()
@@ -1160,7 +1163,7 @@ impl<M: TextMeasurer> Stage<M> {
         self.anchor_for(id).unwrap_or(Anchor::Dock).parent()
     }
 
-    fn has_transient_at(&self, anchor: Anchor) -> bool {
+    pub(super) fn has_transient_at(&self, anchor: Anchor) -> bool {
         // 非附着来源只借用 Dock 展开位，选屏仍由外部位置决定。
         self.transient_anchor()
             .is_some_and(|source| self.source_anchor(source).unwrap_or(Anchor::Dock) == anchor)
@@ -1169,11 +1172,10 @@ impl<M: TextMeasurer> Stage<M> {
     pub(super) fn reveal_activity(&mut self, id: ActivityId) -> Anchor {
         let anchor = self.activity_anchor(&id);
         self.wake_anchor(anchor);
-        let seat = WheelSeat::Activity(id);
         if anchor == Anchor::Dock {
-            self.arbiter.show_dock_seat(&seat, self.now);
+            self.arbiter.show_dock_seat(&id, self.now);
         }
-        self.focus_seat(anchor, seat);
+        self.focus_seat(anchor, id);
         anchor
     }
 

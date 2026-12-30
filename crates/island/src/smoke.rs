@@ -80,8 +80,13 @@ impl DemoFrame<'_> {
     fn center(&self, name: &str) -> Result<Point, Error> {
         Ok(self.segment(name)?.rect.midpoint())
     }
-    fn wheel(&self) -> Result<(), Error> {
-        self.wheel_at(self.dock()?.contour.center, 120)
+    fn toggle_more(&self) -> Result<(), Error> {
+        let dots = self
+            .stage()
+            .segments(&self.dock()?.id)
+            .find(|s| matches!(s.owner, Owner::Overflow(Anchor::Dock)))
+            .ok_or(Error::Check("missing Dock more button"))?;
+        self.click(dots.rect.midpoint())
     }
     fn detached(&self) -> Option<&SceneBlob> {
         self.stage()
@@ -112,7 +117,7 @@ enum Step {
     Compact,
     Hover,
     HoverSlide,
-    AllResidents,
+    ShowDemand,
     HideDemand,
     Migration,
     Expanded,
@@ -128,7 +133,7 @@ enum Step {
     Digits,
     Reset,
     Solo,
-    Absorbed,
+    TimerMore,
     Wheel,
     DragBridge,
     Drag,
@@ -259,15 +264,15 @@ impl DesktopProbe for Probe {
                     return Err(Error::Check("hover surface did not slide between Segments"));
                 }
                 self.capture("Segment-Hover-Slide", &s)?;
-                s.wheel()?;
-                AllResidents
+                s.toggle_more()?;
+                ShowDemand
             }
-            AllResidents if settled && s.stage().segments(&s.dock()?.id).count() == 4 => {
+            ShowDemand if settled && s.stage().more_open() && s.segment("level").is_ok() => {
                 self.capture("On-Demand", &s)?;
-                s.wheel()?;
+                s.toggle_more()?;
                 HideDemand
             }
-            HideDemand if settled && s.stage().segments(&s.dock()?.id).count() == 3 => {
+            HideDemand if settled && !s.stage().more_open() => {
                 s.click(s.center("music")?)?;
                 Migration
             }
@@ -287,7 +292,7 @@ impl DesktopProbe for Probe {
                 let b = s.expanded().expect("expanded music").contour;
                 let bridge = Point::new(b.center.x, (a.rect().bottom() + b.rect().y) * 0.5);
                 if b.center.x != s.center("music")?.x
-                    || s.stage().segments(&s.dock()?.id).count() != 3
+                    || s.stage().segments(&s.dock()?.id).count() != 4
                     || a.sdf(bridge) <= 0.
                     || b.sdf(bridge) <= 0.
                     || pixel_at(&p, s.scale(), bridge)[3] < 245
@@ -447,19 +452,17 @@ impl DesktopProbe for Probe {
                 && s.stage().arbiter().decision().dock.len() == 1 =>
             {
                 s.click(s.dock()?.contour.center)?;
-                Absorbed
+                TimerMore
             }
-            Absorbed if settled && active("timer") => {
-                if s.blob(BlobId::Anchor(Anchor::Dock)).is_some()
-                    || (s.expanded().expect("timer Expanded").contour.rect().y
-                        - s.viewport().work.y
-                        - 8.)
-                        .abs()
-                        > 0.05
+            TimerMore if settled && active("timer") => {
+                if !s
+                    .stage()
+                    .segments(&s.dock()?.id)
+                    .any(|x| x.kind == SegmentKind::Selector)
                 {
-                    return Err(Error::Check("sole timer anchor was not absorbed"));
+                    return Err(Error::Check("expanded timer lost the pinned more button"));
                 }
-                self.capture("Timer-Absorbed", &s)?;
+                self.capture("Timer-More", &s)?;
                 s.button("all")?;
                 Wheel
             }
@@ -531,7 +534,7 @@ impl DesktopProbe for Probe {
                     s.click(p)?;
                     Console
                 } else {
-                    s.wheel()?;
+                    s.toggle_more()?;
                     return Ok(false);
                 }
             }
@@ -555,7 +558,7 @@ impl DesktopProbe for Probe {
                     s.click(p)?;
                     BannerConsole
                 } else {
-                    s.wheel()?;
+                    s.toggle_more()?;
                     return Ok(false);
                 }
             }
@@ -580,7 +583,7 @@ impl DesktopProbe for Probe {
                     if let Ok(p) = s.center("level") {
                         s.click(p)?;
                     } else {
-                        s.wheel()?;
+                        s.toggle_more()?;
                     }
                     return Ok(false);
                 } else {
@@ -631,7 +634,8 @@ impl DesktopProbe for Probe {
             Redock if settled && s.detached().is_none() && !s.stage().capturing() => {
                 self.capture("Fused", &s)?;
                 s.move_pointer(Point::new(0., 0.), false)?;
-                s.work_width(Some(264))?;
+                // 保留原有精简预算，另给常驻三点及间距留位。
+                s.work_width(Some(264 + 26 + 4))?;
                 Narrow
             }
             Narrow

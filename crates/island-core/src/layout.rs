@@ -1971,6 +1971,7 @@ fn blank(size: Size, radius: f32) -> Layout {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CompactKind {
     Single,
+    More,
     Segment { first: bool, last: bool },
 }
 
@@ -2009,13 +2010,18 @@ pub(crate) fn compact_with_metrics(
     let mode = views.compact_mode();
     let ceiling = views.compact_max_width().map(|w| {
         w.max(match kind {
-            CompactKind::Single => c.compact_height,
+            CompactKind::Single | CompactKind::More => c.compact_height,
             CompactKind::Segment { .. } => c.segment_min_width,
         })
     });
+    let row_width = max_width;
     let max_width = max_width.max(0.).min(ceiling.unwrap_or(f32::MAX));
     let normal = c.slot_max_width.min(max_width);
-    let limit = if ceiling.is_some() { max_width } else { normal };
+    let limit = if ceiling.is_some() || kind == CompactKind::More {
+        max_width
+    } else {
+        normal
+    };
     let leading = m.root(views.compact_leading.as_ref(), Slot::CompactLeading, limit);
     let trailing = m.root(
         views.compact_trailing.as_ref(),
@@ -2066,6 +2072,16 @@ pub(crate) fn compact_with_metrics(
                 c.compact_padding_y,
             )
         }
+        // 更多行由宿主统一排版。
+        CompactKind::More => (
+            c.compact_padding_x.unwrap_or(12.),
+            c.compact_padding_x.unwrap_or(12.),
+            c.segment_slot_gap,
+            row_width,
+            row_width,
+            c.compact_height,
+            c.compact_padding_y,
+        ),
         CompactKind::Segment { first, last } => (
             c.segment_padding_x
                 .unwrap_or(if first && left == 6. { 2. } else { 8. }),
@@ -2125,6 +2141,10 @@ pub(crate) fn compact_with_metrics(
         (left, right, gap)
     };
     let room = (width - left - gap - right).max(0.);
+    if kind == CompactKind::More {
+        // 先留出快捷键的宽度，长插件名在图标右侧省略。
+        lw = lw.min((room - rw).max(content_height));
+    }
     if ceiling.is_some() && room > lw + rw {
         let extra = room - lw - rw;
         let spare = |n: Option<&Node<'_>>, w: f32| n.map_or(0., |n| (n.max.width - w).max(0.));
@@ -2136,7 +2156,7 @@ pub(crate) fn compact_with_metrics(
     // 稳定模式把短内容作为一组居中，避免标题远离自己的图标。保留两端的光学边距。
     let center = mode == Some(CompactMode::Stable)
         || mode.is_some() && (leading.is_none() || trailing.is_none());
-    let inset = if fit || center {
+    let inset = if kind != CompactKind::More && (fit || center) {
         (room - lw - rw).max(0.) * 0.5
     } else {
         0.

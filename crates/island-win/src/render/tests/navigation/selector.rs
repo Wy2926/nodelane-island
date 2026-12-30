@@ -21,6 +21,7 @@ fn click(d: &mut Desktop, point: Point) {
 
 fn timer(name: &str) -> ActivityViews {
     ActivityViews {
+        plugin_icon: Some(View::symbol("Clock")),
         compact_leading: Some(View::text(name, TextStyle::Label).key("name")),
         compact_trailing: Some(View::text("25:00", TextStyle::Metric).key("remaining")),
         expanded: ExpandedViews {
@@ -38,14 +39,18 @@ fn timer(name: &str) -> ActivityViews {
 fn selector_readback() -> TestResult {
     for scale in SCALES {
         let mut d = Desktop::new(scale, false)?;
-        let mut policy = PluginPolicy::default();
+        d.stage.pin_more();
+        let mut policy = PluginPolicy {
+            name: Some("计时器".into()),
+            ..Default::default()
+        };
         policy.channels.insert(
             "default".into(),
             ChannelPolicy::Activity {
                 resident: Residency::OnDemand,
             },
         );
-        d.input(Input::Configure("test".into(), policy));
+        d.input(Input::Configure("test".into(), policy.clone()));
         let mut frames = vec![];
         let names = [
             "专注", "咖啡", "阅读", "写作", "午休", "听力", "跑步", "散步", "烘焙", "拉伸", "小憩",
@@ -56,6 +61,9 @@ fn selector_readback() -> TestResult {
             match i + 1 {
                 1 => {
                     d.settle();
+                    let idle = d.capture(None)?;
+                    assert!(d.pixel(&idle, entry(&d).midpoint())[0] > 0);
+                    frames.push(("idle-dots", idle));
                     d.open();
                     d.settle();
                     frames.push(("single", d.capture(None)?));
@@ -83,59 +91,35 @@ fn selector_readback() -> TestResult {
                         image,
                     ));
                     if count == 5 {
-                        for (j, (icon, label, value)) in [
-                            (
-                                View::symbol_with("Cloud", None, Some(Color::ACCENT_DEFAULT)),
-                                "小雨",
-                                "18°",
-                            ),
-                            (
-                                View::ring(0.72, Some(Color::SEMANTIC_POSITIVE)),
-                                "正在同步文档",
-                                "72% · 8.4 MB/s",
-                            ),
-                            (
-                                View::symbol_with(
-                                    "Headphones",
-                                    None,
-                                    Some(Color::SEMANTIC_WARNING),
+                        d.stage.set_activity_hotkeys(
+                            [
+                                (
+                                    ActivityId::new("test", names[1]),
+                                    "Ctrl+Alt+T".parse().unwrap(),
                                 ),
-                                "耳机",
-                                "86%",
-                            ),
-                            (View::symbol("Calendar"), "下次会议", "14:30"),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        {
-                            d.activity(
-                                names[j + 1],
-                                99 - j as u8,
-                                ActivityViews {
-                                    compact_leading: Some(View::hstack(
-                                        6.,
-                                        vec![icon, View::text(label, TextStyle::Label)],
-                                    )),
-                                    compact_trailing: Some(View::text(value, TextStyle::Metric)),
-                                    ..Default::default()
-                                },
-                            );
-                        }
+                                (
+                                    ActivityId::new("test", names[2]),
+                                    "Ctrl+Shift+F10".parse().unwrap(),
+                                ),
+                                (
+                                    ActivityId::new("test", names[3]),
+                                    "Win+Ctrl+Alt+Shift+Right".parse().unwrap(),
+                                ),
+                            ]
+                            .into(),
+                        );
                         d.input(Input::Move(
                             d.blob(BlobId::Anchor(Anchor::More(None, 1))).contour.center,
                         ));
                         d.settle();
-                        assert!(
+                        assert_eq!(
                             d.blob(BlobId::Anchor(Anchor::More(None, 1)))
                                 .contour
                                 .rect()
-                                .width
-                                > d.blob(FIRST).contour.rect().width
+                                .width,
+                            d.blob(FIRST).contour.rect().width
                         );
                         frames.push(("mixed", d.capture(None)?));
-                        for (j, name) in names[1..5].iter().enumerate() {
-                            d.activity(name, 99 - j as u8, timer(name));
-                        }
                         d.input(Input::Move(p));
                         d.settle();
                         let dock = d.blob(DOCK).contour.center;
@@ -150,13 +134,6 @@ fn selector_readback() -> TestResult {
                         d.input(Input::OutsideDown);
                         d.input(Input::Move(dock));
                         d.settle();
-                        for _ in 0..2 {
-                            d.input(Input::Wheel {
-                                point: dock,
-                                delta: -120,
-                            });
-                            d.settle();
-                        }
                     }
                     d.input(Input::Key(NavigationKey::Escape));
                     d.settle();
@@ -194,18 +171,19 @@ fn selector_readback() -> TestResult {
         d.settle();
         let first = d.blob(FIRST).contour.rect();
         let point = first.midpoint();
-        assert_eq!(first.width, 168.);
-        assert_eq!(first.height, 34.);
-        assert_eq!(first.y - d.blob(DOCK).contour.rect().bottom(), 6.);
+        let dock = d.blob(DOCK).contour.rect();
+        assert_eq!(first.width, 235.);
+        assert_eq!(first.right(), dock.right());
+        assert!(first.y < dock.bottom());
         let image = d.capture(None)?;
-        let bridge = Point::new(p.x, first.y - 3.);
+        let bridge = Point::new(p.x, dock.bottom());
         assert_eq!(d.stage.frame().blobs.len(), 7);
         for i in 0..6 {
             let row = d.blob(BlobId::Anchor(Anchor::More(None, i))).contour.rect();
-            let gap = Point::new(p.x, row.y - 3.);
-            assert!(d.stage.frame().hit(gap).is_some());
-            assert_eq!(d.pixel(&image, gap), [0, 0, 0, 255]);
-            assert!(d.pixel(&image, Point::new(row.right() - 2., row.y - 3.))[3] < 255);
+            assert_eq!(row.right(), dock.right());
+            let joint = Point::new(p.x, row.y + (dock.bottom() - first.y));
+            assert!(d.stage.frame().hit(joint).is_some());
+            assert_eq!(d.pixel(&image, joint), [0, 0, 0, 255]);
         }
         frames.push(("twenty", image));
         // 保持更多打开，验证换边后首行液桥的绘制和命中同步翻转。
@@ -225,7 +203,7 @@ fn selector_readback() -> TestResult {
         d.settle();
         assert_eq!(
             d.blob(FIRST).owner,
-            Some(Owner::Activity(ActivityId::new("test", names[2])))
+            Some(Owner::Activity(ActivityId::new("test", names[1])))
         );
         frames.push(("turned", d.capture(None)?));
         d.input(Input::Wheel { point, delta: 120 });
@@ -270,12 +248,8 @@ fn selector_readback() -> TestResult {
         click(&mut d, p);
         d.settle();
         let reduced = d.capture(None)?;
-        assert!(d.stage.frame().hit(bridge).is_none());
-        assert!(d.pixel(&reduced, bridge)[3] < 255);
-        for i in 0..6 {
-            let row = d.blob(BlobId::Anchor(Anchor::More(None, i))).contour.rect();
-            assert!(d.pixel(&reduced, Point::new(row.midpoint().x, row.y - 3.))[3] < 255);
-        }
+        assert!(d.stage.frame().hit(bridge).is_some());
+        assert_eq!(d.pixel(&reduced, bridge), [0, 0, 0, 255]);
         frames.push(("reduced", reduced));
         d.input(Input::ReducedMotion(false));
         let work = Rect::new(360., 0., 232., 512.);
@@ -286,17 +260,10 @@ fn selector_readback() -> TestResult {
         d.settle();
         let narrow = d.blob(FIRST).contour.rect();
         assert!(narrow.x >= work.x + 8. && narrow.right() <= work.right() - 8.);
-        assert_eq!(narrow.width, 168.);
+        assert_eq!(narrow.width, ExpandedSize::S.dimensions(work.width).0);
         frames.push(("narrow", d.capture(None)?));
-        d.activity(
-            names[1],
-            99,
-            ActivityViews {
-                compact_leading: Some(View::text("任务提醒与日常专注时间管理", TextStyle::Label)),
-                compact_trailing: Some(View::text("25:00", TextStyle::Metric)),
-                ..Default::default()
-            },
-        );
+        policy.name = Some("任务提醒与日常专注时间管理".into());
+        d.input(Input::Configure("test".into(), policy));
         d.settle();
         frames.push(("long-name", d.capture(None)?));
         d.input(Input::Key(NavigationKey::Escape));

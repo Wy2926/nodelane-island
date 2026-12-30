@@ -1380,6 +1380,11 @@ fn updating_a_hidden_detached_blob_during_a_settled_prominent_preserves_its_dead
     }
 }
 
+fn reveal(h: &mut Host, name: &str) {
+    h.input(Input::OpenActivity(id(name), true));
+    h.input(Input::OpenActivity(id(name), true));
+}
+
 fn wheel(h: &mut Host) {
     let primary = h.center(Anchor::Dock);
     h.input(Input::Wheel {
@@ -1401,7 +1406,7 @@ fn two_on_demand(reduced: bool) -> Host {
 }
 
 #[test]
-fn on_demand_wheel_over_a_shrunken_anchor_releases_its_expansion_but_not_over_expanded() {
+fn wheel_over_a_shrunken_anchor_preserves_the_expansion() {
     for reduced in [false, true] {
         let mut h = two_on_demand(reduced);
         h.click(h.center(Anchor::Dock));
@@ -1420,26 +1425,11 @@ fn on_demand_wheel_over_a_shrunken_anchor_releases_its_expansion_but_not_over_ex
             Some(&Owner::Activity(id("a")))
         );
         wheel(&mut h);
-        assert_eq!(owners(&h, Anchor::Dock), [Owner::Activity(id("b"))]);
-        assert!(!h.stage.arbiter().decision().any_expanded());
-        h.ticks(180);
-        let p = h.segment_center("b");
-        assert_eq!(
-            h.stage.hit_test(p).unwrap().owner,
-            Some(Owner::Activity(id("b")))
-        );
-        h.click(p);
-        h.ticks(180);
+        assert_eq!(owners(&h, Anchor::Dock), [Owner::Activity(id("a"))]);
         assert_eq!(
             h.stage.arbiter().decision().expanded(Anchor::Dock),
-            Some(&Owner::Activity(id("b")))
+            Some(&Owner::Activity(id("a")))
         );
-        h.input(Input::Wheel {
-            point: h.center(Anchor::Dock),
-            delta: -120,
-        });
-        assert_eq!(owners(&h, Anchor::Dock), [Owner::Activity(id("a"))]);
-        assert!(!h.stage.arbiter().decision().any_expanded());
     }
 }
 
@@ -1461,8 +1451,9 @@ fn on_demand_wheel_preserves_an_unrelated_expansion_and_the_selected_segment_can
             h.stage.arbiter().decision().expanded(h.anchor("reader")),
             Some(&Owner::Activity(id("reader")))
         );
-        assert_eq!(h.anchor("b"), Anchor::Dock);
+        assert!(h.stage.anchor_for(&id("b")).is_none());
         h.input(Input::OutsideDown);
+        reveal(&mut h, "b");
         h.ticks(180);
         let at = h.segment_center("b");
         let to = Point::new(at.x, 400.);
@@ -1472,7 +1463,7 @@ fn on_demand_wheel_preserves_an_unrelated_expansion_and_the_selected_segment_can
         h.input(Input::Up(to));
         assert!(matches!(h.anchor("b"), Anchor::Detached(_)));
         h.ticks(180);
-        wheel(&mut h);
+        reveal(&mut h, "a");
         assert_eq!(h.anchor("a"), Anchor::Dock);
         h.input(Input::Leave);
         let due = h.now + Duration::from_secs(3);
@@ -1481,56 +1472,6 @@ fn on_demand_wheel_preserves_an_unrelated_expansion_and_the_selected_segment_can
         assert_eq!(h.stage.anchor_for(&id("a")), None);
         assert!(matches!(h.anchor("b"), Anchor::Detached(_)));
     }
-}
-
-#[test]
-fn on_demand_wheel_discards_partial_notches_from_cooldown_leave_and_other_blobs() {
-    let mut h = two_on_demand(true);
-    h.input(restore(id("other"), Placement::clamped(0.25, 0.7)));
-    h.upsert(snapshot("other", 3));
-    h.ticks(180);
-    let dock = h.center(Anchor::Dock);
-    let other = h.segment_center("other");
-    let scroll = |h: &mut Host, point, delta| h.input(Input::Wheel { point, delta });
-    scroll(&mut h, dock, 120);
-    advance_by(&mut h, Duration::from_millis(139));
-    scroll(&mut h, dock, -60);
-    advance_by(&mut h, Duration::from_millis(1));
-    scroll(&mut h, dock, 120);
-    assert_eq!(owners(&h, Anchor::Dock), [Owner::Activity(id("b"))]);
-    h.ticks(180);
-    scroll(&mut h, dock, 60);
-    h.input(Input::Leave);
-    scroll(&mut h, dock, 60);
-    assert_eq!(owners(&h, Anchor::Dock), [Owner::Activity(id("b"))]);
-    scroll(&mut h, other, 60);
-    scroll(&mut h, dock, -60);
-    assert_eq!(owners(&h, Anchor::Dock), [Owner::Activity(id("b"))]);
-    scroll(&mut h, dock, -60);
-    assert_eq!(owners(&h, Anchor::Dock), [Owner::Activity(id("a"))]);
-    h.ticks(180);
-    scroll(&mut h, dock, 60);
-    h.input(Input::Hidden(true));
-    h.input(Input::Hidden(false));
-    scroll(&mut h, dock, 60);
-    h.input(Input::Configure("test".into(), manual_policy()));
-    scroll(&mut h, dock, 60);
-    assert!(h.stage.arbiter().decision().dock.is_empty());
-    // 进入黑条时也要丢弃上次半格；黑条上的整格不能唤出按需项。
-    h.input(Input::AutoHideDock(true));
-    h.input(Input::Leave);
-    h.ticks(900);
-    let bar = h.center(Anchor::Dock);
-    scroll(&mut h, bar, 120);
-    h.ticks(180);
-    assert_eq!(dock_rect(&h).height, 8.);
-    h.input(Input::Move(Point::new(bar.x + 1., bar.y)));
-    h.ticks(180);
-    assert_eq!(h.center(Anchor::Dock), dock);
-    scroll(&mut h, dock, 60);
-    assert!(h.stage.arbiter().decision().dock.is_empty());
-    scroll(&mut h, dock, 60);
-    assert_eq!(owners(&h, Anchor::Dock), [Owner::Activity(id("a"))]);
 }
 
 #[test]
@@ -1554,16 +1495,9 @@ fn navigation_from_the_bar_focuses_the_first_available_on_demand_member() {
         h.input(Input::Leave);
         h.ticks(480);
         assert_eq!(h.stage.next_deadline(), None);
-        let dock = BlobId::Anchor(Anchor::Dock);
-        let ring = h.stage.focus_ring().unwrap();
-        if parked {
-            assert_eq!(ring.outline_of, Some(dock));
-        } else {
-            // 三点不属于正文，也不参与键盘轮换。焦点环只能包住将由 Enter 打开的单元。
-            assert_eq!(ring.outline_of, None);
-            let rect = h.segment(expected).rect;
-            super::menu_navigation::ring(&h, rect, rect.height * 0.5);
-        }
+        assert_eq!(h.stage.focus_ring().unwrap().outline_of, None);
+        let rect = h.segment(expected).rect;
+        super::menu_navigation::ring(&h, rect, rect.height * 0.5);
         h.input(Input::Key(NavigationKey::Enter));
         assert_eq!(
             h.stage.arbiter().decision().expanded(Anchor::Dock),
@@ -1646,7 +1580,7 @@ fn on_demand_navigation_respects_hidden_off_and_existing_targets() {
 }
 
 #[test]
-fn on_demand_keyboard_follows_the_visible_segment_and_an_absorbed_anchor_does_not_scroll() {
+fn on_demand_keyboard_follows_the_visible_segment_while_dock_stays_fixed() {
     use island_core::stage::NavigationKey;
 
     let mut h = two_on_demand(false);
@@ -1660,27 +1594,19 @@ fn on_demand_keyboard_follows_the_visible_segment_and_an_absorbed_anchor_does_no
     wheel(&mut h);
     h.input(Input::Key(NavigationKey::Space));
     h.ticks(180);
-    let expanded = BlobId::Expanded(Anchor::Dock);
-    assert_eq!(h.stage.focus_ring().unwrap().outline_of, Some(expanded));
-    let at = viewport().dock();
-    assert_eq!(h.stage.hit_test(at).unwrap().blob, expanded);
-    h.input(Input::Wheel {
-        point: at,
-        delta: 120,
-    });
+    assert!(h.stage.focus_ring().is_some());
+    wheel(&mut h);
     assert_eq!(
         h.stage.arbiter().decision().expanded(Anchor::Dock),
-        Some(&Owner::Activity(id("b")))
+        Some(&Owner::Activity(id("a")))
     );
     h.input(Input::Key(NavigationKey::Escape));
     h.ticks(180);
     assert!(h.stage.focus_ring().is_none());
-    wheel(&mut h);
-    assert!(h.stage.arbiter().decision().dock.is_empty());
 }
 
 #[test]
-fn on_demand_remains_expanded_while_pointer_is_in_expanded_with_or_without_an_absorbed_anchor() {
+fn on_demand_remains_expanded_while_pointer_is_in_expanded_with_pinned_more() {
     for (reduced, all_ink_migrates) in [(false, false), (false, true), (true, true)] {
         let mut h = Host::new(reduced);
         let mut a = if all_ink_migrates {
@@ -1696,16 +1622,12 @@ fn on_demand_remains_expanded_while_pointer_is_in_expanded_with_or_without_an_ab
         h.click(h.center(Anchor::Dock));
         h.ticks(180);
         assert_eq!(
-            h.stage
-                .frame()
-                .blobs
-                .iter()
-                .all(|b| b.id != BlobId::Anchor(Anchor::Dock)),
-            all_ink_migrates && !reduced
+            h.stage.segments(&DOCK).last().unwrap().kind,
+            SegmentKind::Selector
         );
         let center = h.blob(&BlobId::Expanded(Anchor::Dock)).contour.center;
         h.input(Input::Move(center));
-        // 开始再暂停，指针仍在展开体内，即使锚点已被吸收也不能中断操作。
+        // 开始再暂停，指针仍在展开体内时不能中断操作。
         a.active = true;
         h.upsert(a.clone());
         a.active = false;
@@ -1724,25 +1646,6 @@ fn on_demand_remains_expanded_while_pointer_is_in_expanded_with_or_without_an_ab
 }
 
 #[test]
-fn a_second_wheel_notch_releases_the_only_on_demand_activity_to_idle() {
-    let mut h = Host::new(true);
-    h.input(Input::Configure("test".into(), manual_policy()));
-    let mut a = snapshot("manual", 2);
-    a.channel = "manual".into();
-    h.upsert(a);
-    wheel(&mut h);
-    assert_eq!(
-        h.stage.arbiter().decision().dock.first().cloned(),
-        Some(Owner::Activity(id("manual")))
-    );
-    h.ticks(26);
-    wheel(&mut h);
-    assert!(h.stage.arbiter().decision().dock.is_empty());
-    h.ticks(180);
-    near(dock_rect(&h).width, 96.);
-}
-
-#[test]
 fn priority_changes_sort_full_dock_members_without_evicting_the_on_demand_segment() {
     for reconfigure in [false, true] {
         let mut h = Host::new(true);
@@ -1758,7 +1661,7 @@ fn priority_changes_sort_full_dock_members_without_evicting_the_on_demand_segmen
             h.upsert(candidate.clone());
         }
         h.ticks(180);
-        wheel(&mut h);
+        reveal(&mut h, "manual");
         assert!(
             h.stage
                 .arbiter()
@@ -2518,7 +2421,7 @@ fn a_shrinking_anchor_preserves_the_click_until_two_dip_of_pointer_motion() {
         h.upsert(second);
         h.ticks(180);
         if switch {
-            wheel(&mut h);
+            reveal(&mut h, "first");
             h.ticks(180);
             h.click(h.segment_center("second"));
             h.ticks(180);
@@ -3029,7 +2932,7 @@ fn ending_one_member_mid_drag_keeps_the_group_and_restores_that_member_on_republ
 }
 
 #[test]
-fn each_wheel_detent_rotates_the_full_overflow_seat_in_both_capsules() {
+fn only_detached_overflow_rotates_on_wheel() {
     let work = Rect::new(0., 0., 400., 700.);
     let viewport = Viewport {
         work,
@@ -3071,10 +2974,7 @@ fn each_wheel_detent_rotates_the_full_overflow_seat_in_both_capsules() {
                 .filter(|s| s.kind == SegmentKind::Compact)
                 .collect();
             assert_eq!(full.len(), 1);
-            assert!(
-                visited.insert(full[0].owner.clone()),
-                "each wheel detent must rotate the full seat"
-            );
+            visited.insert(full[0].owner.clone());
             assert!(h.blob(&blob).contour.rect().width <= budget);
             // Wheel on the air between Segments avoids pinning a hovered Minimal.
             h.input(Input::Wheel {
@@ -3083,7 +2983,7 @@ fn each_wheel_detent_rotates_the_full_overflow_seat_in_both_capsules() {
             });
             h.ticks(26);
         }
-        assert_eq!(visited.len(), names.len());
+        assert_eq!(visited.len(), if detached { names.len() } else { 1 });
     }
 }
 

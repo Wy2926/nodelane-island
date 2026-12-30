@@ -236,9 +236,10 @@ fn work_area_hover_and_overflow_wheel_report_each_segments_current_form() {
         point: dots,
         delta: -120,
     });
-    h.expect([None, None, COMPACT], &[&high, &low]);
+    h.expect([COMPACT, None, None], &[]);
+    h.click(dots);
     h.settle();
-    h.expect([None, None, COMPACT], &[]);
+    h.expect([COMPACT, COMPACT, COMPACT], &[&mid, &low]);
 }
 
 #[test]
@@ -276,10 +277,8 @@ fn active_on_demand_does_not_take_the_temporary_seat_or_its_deadline() {
     assert_eq!(h.stage.arbiter().next_deadline(), None);
 
     h.settle();
-    h.input(Input::Wheel {
-        point: h.segment_center(&a),
-        delta: 120,
-    });
+    h.input(Input::OpenActivity(b.clone(), true));
+    h.input(Input::OpenActivity(b.clone(), true));
     h.expect([COMPACT, COMPACT], &[&b]);
     h.input(Input::Leave);
     h.expire_after(1000);
@@ -307,10 +306,7 @@ fn on_demand_stays_compact_while_detached_and_expires_after_return_to_the_dock()
     h.expect([None], &[]);
 
     let dock = viewport(1280.).dock();
-    h.input(Input::Wheel {
-        point: dock,
-        delta: 120,
-    });
+    h.click(dock);
     h.expect([COMPACT], &[&a]);
     h.input(Input::Leave);
     h.expire_after(3000);

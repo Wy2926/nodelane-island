@@ -4,10 +4,12 @@ use std::{collections::BTreeMap, fmt, str::FromStr, sync::Arc};
 pub const PREFERENCES: &str = "host.preferences";
 pub const PAUSE: &str = "host.pause";
 pub const NAVIGATION: &str = "host.navigation";
-pub const HOST_COMMANDS: [(&str, &str); 3] = [
+pub const MORE: &str = "host.more";
+pub const HOST_COMMANDS: [(&str, &str); 4] = [
     (PREFERENCES, "打开插件与偏好"),
     (PAUSE, "暂停或恢复显示"),
     (NAVIGATION, "键盘导航"),
+    (MORE, "展开或收起更多"),
 ];
 
 /// 只传递可执行的目标。界面布局、所用的 View 和临时岛的发布身份不参与绑定。

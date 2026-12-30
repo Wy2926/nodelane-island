@@ -73,7 +73,7 @@ impl<M: TextMeasurer> Stage<M> {
                 } else {
                     self.dock_rect(size)
                 };
-                let ready = target.is_some_and(|t| !t.segments.is_empty());
+                let ready = target.is_some_and(Target::has_content);
                 (0, self.viewport, home, dock.placement(), ready, dragging)
             }
             Anchor::Detached(id) => {

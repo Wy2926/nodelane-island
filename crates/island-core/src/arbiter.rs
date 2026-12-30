@@ -13,11 +13,6 @@ pub enum Owner {
     Overflow(Anchor),
 }
 
-pub(crate) enum WheelSeat {
-    Residents,
-    Activity(ActivityId),
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Visibility {
     #[default]
@@ -884,52 +879,7 @@ impl Arbiter {
         }
     }
 
-    pub(crate) fn select_seat(
-        &mut self,
-        anchor: Anchor,
-        residents: Vec<ActivityId>,
-        current: Option<&ActivityId>,
-        reverse: bool,
-        now: Duration,
-    ) -> Option<WheelSeat> {
-        let mut seats: Vec<_> = residents.into_iter().map(WheelSeat::Activity).collect();
-        let dock = anchor == Anchor::Dock;
-        if dock {
-            if seats.is_empty() {
-                seats.push(WheelSeat::Residents);
-            }
-            seats.extend(
-                self.demand_candidates
-                    .iter()
-                    .cloned()
-                    .map(WheelSeat::Activity),
-            );
-        }
-        let n = seats.len();
-        if n < 2 {
-            return None;
-        }
-        let current = if dock {
-            self.on_demand.last().or(current)
-        } else {
-            current
-        };
-        let i = seats
-            .iter()
-            .position(|seat| matches!(seat, WheelSeat::Activity(id) if Some(id) == current))
-            .unwrap_or(0);
-        let next = seats.swap_remove(if reverse {
-            (i + n - 1) % n
-        } else {
-            (i + 1) % n
-        });
-        if dock {
-            self.show_dock_seat(&next, now);
-        }
-        Some(next)
-    }
-
-    pub(crate) fn show_dock_seat(&mut self, seat: &WheelSeat, now: Duration) {
+    pub(crate) fn show_dock_seat(&mut self, id: &ActivityId, now: Duration) {
         // 新胶囊只借用一个锚点，不能让当前展开的按需单元提前归还。
         let expanded = self.decision.expanded(Anchor::Dock);
         let borrowed = self
@@ -938,10 +888,7 @@ impl Arbiter {
             .is_some_and(|t| self.transient_scope(&t.anchor) == Some(Anchor::Dock));
         self.on_demand
             .retain(|id| borrowed && matches!(expanded, Some(Owner::Activity(a)) if a == id));
-        if let WheelSeat::Activity(id) = seat
-            && self.demand_candidates.contains(id)
-            && !self.on_demand.contains(id)
-        {
+        if self.demand_candidates.contains(id) && !self.on_demand.contains(id) {
             self.on_demand.push(id.clone());
         }
         self.return_at = None;
@@ -996,8 +943,8 @@ impl Arbiter {
         if self.allows_anchor_click(Anchor::Dock) && self.decision.dock.is_empty() {
             if self.decision.expanded(Anchor::Dock).is_some() {
                 self.close(now);
-            } else {
-                self.select_seat(Anchor::Dock, Vec::new(), None, false, now);
+            } else if let Some(id) = self.demand_candidates.first().cloned() {
+                self.show_dock_seat(&id, now);
             }
         }
     }

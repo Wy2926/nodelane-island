@@ -181,6 +181,7 @@ impl App {
     fn new(test: bool) -> Result<Self, Error> {
         let target = primary_monitor();
         let mut app = Self::on_monitor(test, target, IslandScale::default())?;
+        app.stage.pin_more();
         // SAFETY: 只给本线程的常驻输入窗注册拖放，由现有 HRGN 排除透明区域和胶囊间隙。
         unsafe { Shell::DragAcceptFiles(app.input_window.0, true) };
         app._power = Some(DisplayPower::subscribe(app.render_window.0)?);
@@ -1060,6 +1061,7 @@ impl App {
         if let Some(keys) = &mut self.hotkeys {
             let window = self.input_window.0;
             rx.publish_hotkey(keys.apply(config, |id, key| Registration::new(window, id, key)));
+            self.stage.set_activity_hotkeys(keys.activity_hotkeys());
         }
     }
 
@@ -1092,6 +1094,14 @@ impl App {
             Target::Preferences => self.open_preferences(PreferencesTarget::Home, now)?,
             Target::Pause => self.stage.queue_command(StageEvent::TogglePause),
             Target::Navigation => self.begin_navigation(now)?,
+            Target::More => {
+                if self.surfaces().all(|w| {
+                    w.captured.is_none() && !w.stage.pointer_captured() && !w.stage.editing()
+                }) {
+                    self.stage.handle(Input::ToggleMore, now);
+                    self.sync_hook(now)?;
+                }
+            }
             Target::Action {
                 plugin,
                 generation,

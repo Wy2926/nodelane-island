@@ -953,14 +953,15 @@ fn shortcut_catalog_keeps_removed_bindings_and_rejects_stale_confirmation() -> R
         )?;
         let runtime = Arc::new(start_runtime(|_| true)?);
         let mut window = Window::connect(controls, runtime.clone())?;
-        let ready = until(&mut window, |s| s.environment.shortcuts.len() == 6);
+        let ready = until(&mut window, |s| s.environment.shortcuts.len() == 7);
         let rows = &ready.environment.shortcuts;
         assert_eq!(rows[0].key.as_ref(), PREFERENCES);
         assert_eq!(rows[1].key.as_ref(), "host.pause");
         assert_eq!(rows[2].key.as_ref(), "host.navigation");
         assert_eq!(rows[2].label.as_ref(), "键盘导航");
+        assert_eq!(rows[3].key.as_ref(), "host.more");
         assert!(
-            rows[..3]
+            rows[..4]
                 .iter()
                 .all(|row| row.binding.is_none() && row.active.is_none())
         );
@@ -1006,7 +1007,7 @@ fn shortcut_catalog_keeps_removed_bindings_and_rejects_stale_confirmation() -> R
             binding: "Ctrl+Alt+Q".parse()?,
             enabled: true,
         })))?;
-        let cleaned = until(&mut window, |s| s.environment.shortcuts.len() == 5);
+        let cleaned = until(&mut window, |s| s.environment.shortcuts.len() == 6);
         assert!(
             cleaned
                 .environment

@@ -952,7 +952,22 @@ impl Cluster {
             let (a, b) = (usize::from(fold.a), usize::from(fold.b));
             fields[b] = smooth_min(fields[a], fields[b], fold.k);
             roots &= !(1 << a);
-            inside[b] = inside[b].max(inside[a]);
+            // 更多行的圆角只为拼合轮廓而重叠。交界处保留锚点热区，行间按中心线划分。
+            inside[b] = match (inside[a], inside[b]) {
+                (Some(i), Some(j)) if blobs[self.indices[j]].id.more() => {
+                    let first = &blobs[self.indices[i]];
+                    let second = &blobs[self.indices[j]];
+                    if !first.id.more()
+                        || (p.y - first.contour.center.y).abs()
+                            < (p.y - second.contour.center.y).abs()
+                    {
+                        Some(i)
+                    } else {
+                        Some(j)
+                    }
+                }
+                (x, y) => x.max(y),
+            };
             if raw[nearest[a]] < raw[nearest[b]] {
                 nearest[b] = nearest[a];
             }
@@ -1074,17 +1089,18 @@ impl Frame {
             };
             if let Some(c) = self.clusters.iter_mut().find(|c| c.anchor == a) {
                 c.push(i);
-                if !reduced
+                if (!reduced || b.id.more())
                     && let Some(&j) = c
                         .blobs()
                         .iter()
                         .find(|&&j| self.blobs[j].id == BlobId::Anchor(above))
                 {
-                    c.couple(
-                        j,
-                        i,
-                        k_attach(contour_gap(b.contour, self.blobs[j].contour)),
-                    );
+                    let k = if self.blobs[j].id.more() {
+                        0. // 面板内只合并轮廓，不在行间产生液桥鼓包。
+                    } else {
+                        k_attach(contour_gap(b.contour, self.blobs[j].contour))
+                    };
+                    c.couple(j, i, k);
                 }
             } else {
                 let mut cluster = Cluster::new(a);

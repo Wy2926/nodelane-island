@@ -106,6 +106,10 @@ impl Host {
     fn wheel(&mut self, point: Point, delta: i32) {
         self.input(Input::Wheel { point, delta });
     }
+    fn reveal(&mut self, rank: u8) {
+        self.input(Input::OpenActivity(id(rank), true));
+        self.input(Input::OpenActivity(id(rank), true));
+    }
     fn summon_only(&mut self, rank: u8) {
         let mut policy = PluginPolicy::default();
         policy.channels.insert(
@@ -808,39 +812,28 @@ fn hover_debounces_once_then_redirects_and_opens_a_minimal_segment_without_scali
 }
 
 #[test]
-fn overflow_uses_three_dots_and_wheel_cycles_the_only_full_seat_through_all_members() {
+fn overflow_uses_three_dots_and_wheel_keeps_the_dock_fixed() {
     let mut h = Host::new(232.);
     for rank in 1..=6 {
         h.publish(rank, 100.);
     }
     h.settle();
-    let mut presented = std::collections::BTreeSet::new();
-    for _ in 0..6 {
-        let segments: Vec<_> = h.stage.segments(&DOCK).collect();
-        assert_eq!(segments.len(), 2);
-        assert_eq!(segments[0].kind, SegmentKind::Compact);
-        let Owner::Activity(id) = segments[0].owner else {
-            panic!("full seat belongs to an Activity")
-        };
-        presented.insert(id.clone());
-        assert_eq!(segments[1].kind, SegmentKind::Overflow(5));
-        let wheel = segments[1].rect.midpoint();
-        let mut dots = false;
-        h.stage.draw_commands(|c| {
-            if c.path.slot == Slot::Overflow {
-                assert!(matches!(c.paint, Paint::Canvas(canvas) if canvas.ops.len() == 3));
-                dots = true;
-            }
-        });
-        assert!(dots);
-        assert!(h.dock().width <= 168.);
-        h.input(Input::Wheel {
-            point: wheel,
-            delta: 120,
-        });
+    let dots = h.stage.segments(&DOCK).last().unwrap();
+    assert_eq!(dots.kind, SegmentKind::Overflow(5));
+    let point = dots.rect.midpoint();
+    let mut drawn = false;
+    h.stage.draw_commands(|c| {
+        if c.path.slot == Slot::Overflow {
+            assert!(matches!(c.paint, Paint::Canvas(canvas) if canvas.ops.len() == 3));
+            drawn = true;
+        }
+    });
+    assert!(drawn);
+    for delta in [120, -120] {
+        h.wheel(point, delta);
         h.settle();
+        assert_eq!(h.member(6).kind, SegmentKind::Compact);
     }
-    assert_eq!(presented.len(), 6);
 }
 
 #[test]
@@ -928,14 +921,8 @@ fn an_on_demand_activity_summoned_into_an_overflowing_dock_gets_a_visible_seat()
     h.settle();
     let temporary = Owner::Activity(id(1));
     assert!(!h.stage.arbiter().decision().dock.contains(&temporary));
-    for _ in 0..6 {
-        let wheel = h.stage.segments(&DOCK).last().unwrap().rect.midpoint();
-        h.wheel(wheel, 120);
-        h.settle();
-        if h.stage.arbiter().decision().dock.contains(&temporary) {
-            break;
-        }
-    }
+    h.reveal(1);
+    h.settle();
     assert!(h.stage.arbiter().decision().dock.contains(&temporary));
     assert!(
         h.stage
@@ -1102,48 +1089,7 @@ fn overflow_keeps_its_right_hand_dots_without_a_surface_during_every_wheel_frame
 }
 
 #[test]
-fn a_single_wheel_ring_visits_each_folded_resident_and_temporary_member_once_in_both_directions() {
-    let mut h = Host::new(232.);
-    for rank in [2, 5] {
-        h.summon_only(rank);
-    }
-    for rank in 1..=6 {
-        h.publish(rank, 100.);
-    }
-    h.settle();
-    let focus = |h: &Host| {
-        let mut seats = h
-            .stage
-            .segments(&DOCK)
-            .filter(|s| s.kind == SegmentKind::Compact);
-        let owner = seats.next().unwrap().owner.clone();
-        assert!(seats.next().is_none());
-        owner
-    };
-    // Residents retain their Dock order. The two on-demand members follow in effective Priority order.
-    assert_eq!(focus(&h), Owner::Activity(id(6)));
-    for (delta, expected) in [(120, [4, 3, 1, 5, 2, 6]), (-120, [2, 5, 1, 3, 4, 6])] {
-        for rank in expected {
-            let wheel = h.stage.segments(&DOCK).last().unwrap().rect.midpoint();
-            h.wheel(wheel, delta);
-            h.settle();
-            assert_eq!(focus(&h), Owner::Activity(id(rank)));
-            for temporary in [2, 5] {
-                assert_eq!(
-                    h.stage
-                        .arbiter()
-                        .decision()
-                        .dock
-                        .contains(&Owner::Activity(id(temporary))),
-                    temporary == rank
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn dock_selector_combines_only_folded_and_on_demand_members_and_wheel_continues_from_the_pick() {
+fn dock_selector_combines_folded_and_on_demand_members_and_wheel_keeps_the_pick() {
     let mut h = Host::new(232.);
     for rank in [2, 5] {
         h.summon_only(rank);
@@ -1191,7 +1137,7 @@ fn dock_selector_combines_only_folded_and_on_demand_members_and_wheel_continues_
     h.input(Input::OutsideDown);
     h.settle();
     h.wheel(h.member(3).rect.midpoint(), 120);
-    assert_eq!(h.stage.presentation(&id(1)), Some(Presentation::Compact));
+    assert_eq!(h.stage.presentation(&id(3)), Some(Presentation::Compact));
     let rows = open(&mut h, 3);
     click(&mut h, rows[3].1);
     assert_eq!(h.stage.presentation(&id(5)), Some(Presentation::Expanded));
@@ -1202,7 +1148,7 @@ fn dock_selector_combines_only_folded_and_on_demand_members_and_wheel_continues_
     click(&mut h, entry);
     assert!(!h.stage.more_open());
     h.wheel(entry, 120);
-    assert_eq!(h.stage.presentation(&id(2)), Some(Presentation::Compact));
+    assert_eq!(h.stage.presentation(&id(5)), Some(Presentation::Compact));
     assert!(h.stage.drain_events().next().is_none());
 }
 
@@ -1257,7 +1203,7 @@ fn selector_reserves_three_dots_and_a_clickable_body_in_the_minimum_dock() {
         h.publish_views(rank, full_width(280.));
     }
     h.settle();
-    h.wheel(h.dock().midpoint(), -120);
+    h.reveal(1);
     h.settle();
     assert_eq!(h.kinds(), [SegmentKind::Compact, SegmentKind::Selector]);
     let body = h.member(1).rect;
@@ -1291,7 +1237,7 @@ fn hovering_a_wide_neighbor_keeps_the_temporary_hit_and_one_shared_entry() {
         }
     }
     h.settle();
-    h.wheel(h.dock().midpoint(), -120);
+    h.reveal(1);
     h.settle();
     assert_eq!(h.member(12).kind, SegmentKind::Minimal);
     h.input(Input::Move(h.member(12).rect.midpoint()));
@@ -1324,40 +1270,6 @@ fn hovering_a_wide_neighbor_keeps_the_temporary_hit_and_one_shared_entry() {
 }
 
 #[test]
-fn on_demand_wheel_over_a_resident_survives_hover_debounce_and_same_pixel_moves() {
-    let mut h = Host::new(300.);
-    for rank in [1, 2] {
-        h.summon_only(rank);
-    }
-    for rank in 1..=8 {
-        h.publish(rank, 100.);
-    }
-    h.settle();
-    let first = h.member(8).rect;
-    let at = Point::new(first.x + 13., first.midpoint().y);
-    h.wheel(at, -120);
-    let selected = Owner::Activity(id(1));
-    assert_eq!(h.stage.presentation(&id(1)), Some(Presentation::Compact));
-    h.settle();
-    assert_eq!(h.stage.presentation(&id(1)), Some(Presentation::Compact));
-    h.input(Input::Move(at));
-    h.settle();
-    assert!(h.stage.arbiter().decision().dock.contains(&selected));
-    assert_eq!(h.stage.presentation(&id(1)), Some(Presentation::Compact));
-    let point = h.member(1).rect.midpoint();
-    assert_eq!(
-        h.stage.hit_test(point).unwrap().owner,
-        Some(selected.clone())
-    );
-    h.input(Input::Down(point, Gesture::Left));
-    h.input(Input::Up(point));
-    assert_eq!(
-        h.stage.arbiter().decision().expanded(Anchor::Dock),
-        Some(&selected)
-    );
-}
-
-#[test]
 fn on_demand_overflow_focus_ends_when_the_temporary_member_leaves() {
     let mut h = Host::new(232.);
     h.summon_only(1);
@@ -1365,7 +1277,7 @@ fn on_demand_overflow_focus_ends_when_the_temporary_member_leaves() {
         h.publish(rank, 100.);
     }
     h.settle();
-    h.wheel(h.dock().midpoint(), -120);
+    h.reveal(1);
     assert_eq!(h.stage.presentation(&id(1)), Some(Presentation::Compact));
     h.input(Input::Leave);
     h.tick(3000);
@@ -1373,35 +1285,12 @@ fn on_demand_overflow_focus_ends_when_the_temporary_member_leaves() {
     h.input(Input::Configure(id(1).plugin, PluginPolicy::default()));
     assert_eq!(h.stage.presentation(&id(5)), Some(Presentation::Compact));
     h.settle();
-    h.wheel(h.dock().midpoint(), -120);
+    h.reveal(1);
     assert_eq!(h.stage.presentation(&id(1)), Some(Presentation::Compact));
     h.summon_only(1);
     assert_eq!(h.stage.presentation(&id(1)), None);
     h.input(Input::Configure(id(1).plugin, PluginPolicy::default()));
     assert_eq!(h.stage.presentation(&id(5)), Some(Presentation::Compact));
-}
-
-#[test]
-fn on_demand_overflow_wheel_keeps_the_expanded_slot_but_rotates_the_full_seat() {
-    let mut h = Host::new(232.);
-    h.summon_only(1);
-    for rank in 1..=5 {
-        h.publish(rank, 100.);
-    }
-    h.settle();
-    let at = h.member(5).rect.midpoint();
-    h.input(Input::Down(at, Gesture::Left));
-    h.input(Input::Up(at));
-    h.settle();
-    for rank in [1, 2, 3] {
-        let dots = h.stage.segments(&DOCK).last().unwrap().rect.midpoint();
-        h.wheel(dots, -120);
-        h.settle();
-        assert_eq!(h.stage.presentation(&id(rank)), Some(Presentation::Compact));
-        assert_eq!(h.stage.presentation(&id(5)), Some(Presentation::Expanded));
-        assert_eq!(h.member(5).kind, SegmentKind::Minimal);
-        assert!(h.dock().width <= viewport(232.).dock_limit());
-    }
 }
 
 #[test]
@@ -1438,7 +1327,7 @@ fn detached_wheel_starts_at_the_visible_full_member_and_follows_its_groups_order
 }
 
 #[test]
-fn ineffective_wheel_keeps_hover_density_and_leaves_the_next_effective_notch_available() {
+fn dock_wheel_keeps_hover_density_and_leaves_on_demand_items_hidden() {
     let mut h = asymmetric_dock();
     let at = h.member(20).rect.midpoint();
     h.input(Input::Move(at));
@@ -1462,7 +1351,7 @@ fn ineffective_wheel_keeps_hover_density_and_leaves_the_next_effective_notch_ava
     h.tick(10);
     h.wheel(at, 120);
     assert!(
-        h.stage
+        !h.stage
             .arbiter()
             .decision()
             .dock

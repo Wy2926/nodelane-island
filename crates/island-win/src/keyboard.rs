@@ -3,7 +3,8 @@ use island_core::{
     Hotkey,
     activity::ActivityId,
     hotkey::{
-        Bindings, CommandTarget, CommandTargets, NAVIGATION, PAUSE, PREFERENCES, activity_binding,
+        Bindings, CommandTarget, CommandTargets, MORE, NAVIGATION, PAUSE, PREFERENCES,
+        activity_binding,
     },
     layout::Paint,
     stage::{Hit, NavigationKey},
@@ -79,6 +80,7 @@ pub(super) enum Target {
     Preferences,
     Pause,
     Navigation,
+    More,
     Toggle(ActivityId),
     Action {
         plugin: Arc<str>,
@@ -142,6 +144,7 @@ impl<R> Hotkeys<R> {
             PREFERENCES => Target::Preferences,
             PAUSE => Target::Pause,
             NAVIGATION => Target::Navigation,
+            MORE => Target::More,
             _ => {
                 let (plugin, _) = key.split_once('.')?;
                 let (plugin, (generation, commands)) = self.commands.get_key_value(plugin)?;
@@ -257,6 +260,17 @@ impl<R> Hotkeys<R> {
         self.active = next;
         self.bindings = bindings;
         status
+    }
+
+    // 注册冲突时可能沿用旧键，面板与 WM_HOTKEY 使用同一份活动路由。
+    pub fn activity_hotkeys(&self) -> BTreeMap<ActivityId, Hotkey> {
+        self.active
+            .iter()
+            .filter_map(|(&key, (_, owner, _))| match self.target(owner)? {
+                Target::Toggle(id) => Some((id, key)),
+                _ => None,
+            })
+            .collect()
     }
 
     pub fn matched(&self, msg: &MSG) -> Option<(Hotkey, Target)> {
@@ -733,6 +747,39 @@ pub(super) mod tests {
         keys.commands(plugin, 3, Arc::default());
         assert!(keys.target("timer.start@a").is_none());
         FOREGROUND.set(None);
+    }
+
+    #[test]
+    fn more_uses_the_registered_activity_key_even_after_a_conflict() {
+        let mut keys = Hotkeys::<()>::default();
+        let owner: Arc<str> = "timer.activity@test/main".into();
+        keys.commands(
+            "timer".into(),
+            1,
+            Arc::new([(owner.clone(), CommandTarget::Activity("main".into()))].into()),
+        );
+        let bindings = |binding| {
+            Bindings::from([(
+                owner.clone(),
+                HotkeyConfig {
+                    enabled: true,
+                    binding,
+                },
+            )])
+        };
+        let original = "Ctrl+Alt+T".parse().unwrap();
+        keys.apply(bindings(original), |_, _| Ok(()));
+        keys.apply(bindings("Ctrl+Alt+M".parse().unwrap()), |_, _| {
+            Err(windows::core::Error::from_hresult(
+                ERROR_HOTKEY_ALREADY_REGISTERED.to_hresult(),
+            ))
+        });
+        assert_eq!(
+            keys.activity_hotkeys(),
+            [(ActivityId::new("timer", "main"), original)].into()
+        );
+        keys.apply(Bindings::new(), |_, _| unreachable!());
+        assert!(keys.activity_hotkeys().is_empty());
     }
 
     #[test]

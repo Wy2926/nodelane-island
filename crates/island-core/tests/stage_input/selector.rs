@@ -27,12 +27,13 @@ fn timer(n: u8) -> ActivitySnapshot {
 
 fn timers(count: u8, reduced: bool) -> Host {
     let mut h = Host::new(reduced);
+    h.stage.pin_more();
     h.input(Input::Configure("test".into(), policy()));
     for i in 1..=count {
         h.upsert(timer(i));
     }
     h.ticks(180);
-    assert_eq!(h.stage.segments(&DOCK).count(), 0);
+    assert!(entry(&h).midpoint().x > h.center(Anchor::Dock).x);
     h.click(h.center(Anchor::Dock));
     h.ticks(180);
     h
@@ -55,7 +56,35 @@ fn open(h: &mut Host) -> Rect {
 }
 
 #[test]
-fn more_rows_fade_hit_and_start_spinning_at_their_own_height() {
+fn pinned_more_opens_from_idle_without_summoning_or_rotating_the_dock() {
+    let mut h = Host::new(false);
+    h.stage.pin_more();
+    h.ticks(180);
+    h.click(entry(&h).midpoint());
+    assert!(!h.stage.more_open());
+    h.input(Input::Configure("test".into(), policy()));
+    h.upsert(timer(1));
+    h.ticks(180);
+    h.input(Input::Leave);
+    h.input(Input::ToggleMore);
+    h.ticks(180);
+    assert!(h.stage.more_open() && !h.stage.navigating());
+    assert_eq!(h.blob(&FIRST).owner, Some(Owner::Activity(id("T1"))));
+    let point = h.center(Anchor::Dock);
+    h.input(Input::Wheel { point, delta: 120 });
+    assert!(h.stage.arbiter().decision().dock.is_empty());
+    h.input(Input::ToggleMore);
+    assert!(!h.stage.more_open());
+    h.ticks(180);
+    h.input(Input::BeginNavigation);
+    h.input(Input::Key(NavigationKey::Tab));
+    h.input(Input::Key(NavigationKey::Enter));
+    assert!(h.stage.more_open() && h.stage.navigating());
+    assert!(h.stage.arbiter().decision().dock.is_empty());
+}
+
+#[test]
+fn more_rows_fade_and_hit_at_their_own_height() {
     for height in [22., 24., 34.] {
         let mut h = timers(2, false);
         let mut theme = island_core::theme::Theme::default();
@@ -67,30 +96,22 @@ fn more_rows_fade_hit_and_start_spinning_at_their_own_height() {
         h.ticks(180);
         h.click(entry(&h).midpoint());
         let owner = Owner::Activity(id("T2"));
-        let mut first_phase = None;
-        let mut opacity = 0.;
         for _ in 0..180 {
             h.tick();
             let r = h.blob(&FIRST).contour.rect();
-            opacity = 0.;
+            let mut opacity = 0.;
             h.stage.draw_commands(|c| {
-                if *c.blob == FIRST && matches!(c.paint, Paint::Spinner(_)) {
-                    first_phase.get_or_insert(c.phase);
+                if *c.blob == FIRST && matches!(c.paint, Paint::Text(_)) {
                     opacity = c.opacity;
                 }
             });
-            assert_eq!(opacity > 0., r.height > height * (22. / 34.));
+            assert_eq!(opacity > 0., r.width > 235. * 0.94);
             let hit = h.stage.hit_test(r.midpoint()).unwrap();
-            assert_eq!(
-                hit.owner.as_ref() == Some(&owner),
-                r.height >= height * (32. / 34.)
-            );
+            assert_eq!(hit.owner.as_ref() == Some(&owner), r.width >= 235.);
         }
-        near(h.blob(&FIRST).contour.rect().height, height);
-        // 整行尚不可见时，旋转指示器不能提前推进相位。
-        assert_eq!(first_phase, Some(0.));
-        assert_eq!(opacity, 1.);
-        assert_eq!(h.ticks(10), 10);
+        near(h.blob(&FIRST).contour.rect().height, height * 1.5);
+        // 更多行不绘制插件的 spinner，静止时无需继续推进动画。
+        assert_eq!(h.ticks(10), 0);
         h.input(Input::OutsideDown);
         // 收起改以三点为目标，行高不足时仍须收回墨迹。
         assert!((0..180).any(|_| {
@@ -296,17 +317,17 @@ fn side_rows_stay_horizontal_and_open_toward_the_work_area() {
         h.ticks(180);
         let dock = h.blob(&DOCK).contour.rect();
         let first = open(&mut h);
-        near(first.height, 34.);
+        near(first.width, 235.);
         if pos == DockPosition::LeftCenter {
-            near(first.x, dock.right() + 6.);
+            assert!(first.x < dock.right() && first.right() > dock.right());
         } else {
-            near(first.right(), dock.x - 6.);
+            assert!(first.right() > dock.x && first.x < dock.x);
         }
         let next = h
             .blob(&BlobId::Anchor(Anchor::More(None, 1)))
             .contour
             .rect();
-        near(next.bottom(), first.y - 6.);
+        near(first.y - next.y, 34.);
         h.click(first.midpoint());
         h.ticks(180);
         assert!(!h.stage.more_open());
@@ -318,7 +339,7 @@ fn side_rows_stay_horizontal_and_open_toward_the_work_area() {
 }
 
 #[test]
-fn more_keeps_the_dock_and_connects_only_real_compact_neighbors() {
+fn more_keeps_the_dock_and_joins_fixed_width_rows_at_its_right_edge() {
     for (n, reduced) in [(2, false), (5, true), (7, false), (20, false), (20, true)] {
         let mut h = timers(n, reduced);
         let dots = entry(&h);
@@ -333,16 +354,15 @@ fn more_keeps_the_dock_and_connects_only_real_compact_neighbors() {
         assert_eq!(h.stage.frame().blobs.len(), usize::from(count) + 1);
         assert_eq!(h.stage.frame().clusters.len(), 1);
         let edges = h.stage.frame().clusters[0].couplings();
-        assert_eq!(edges.len(), if reduced { 0 } else { usize::from(count) });
+        assert_eq!(edges.len(), usize::from(count));
         for i in 0..count {
             let owner = format!("T{}", i + 2);
             let row = h.blob(&BlobId::Anchor(Anchor::More(None, i)));
             let r = row.contour.rect();
             assert_eq!(h.anchor(&owner), Anchor::More(None, i));
-            near(r.width, 168.);
-            near(r.height, 34.);
-            near(r.midpoint().x, dots.midpoint().x);
-            near(r.y, dock.bottom() + 6. + 40. * f32::from(i));
+            near(r.width, 235.);
+            near(r.right(), dock.right());
+            near(r.midpoint().y, dock.bottom() + 17. + 34. * f32::from(i));
             assert_eq!(
                 h.stage.presentation(&id(&owner)),
                 Some(Presentation::Compact)
@@ -356,14 +376,9 @@ fn more_keeps_the_dock_and_connects_only_real_compact_neighbors() {
                     ink.push(run.text.content.to_string());
                 }
             });
-            assert_eq!(ink, [owner.as_str(), "25:00"]);
-            let bridge = Point::new(r.midpoint().x, r.y - 3.);
-            assert_eq!(h.stage.frame().hit(bridge).is_none(), reduced);
-            if !reduced {
-                let edge = edges[usize::from(i)];
-                assert_eq!((edge.a, edge.b), (i, i + 1));
-                near(edge.k, 20.);
-            }
+            assert_eq!(ink, ["test", "—"]);
+            let joint = Point::new(dots.midpoint().x, r.midpoint().y - 17.);
+            assert!(h.stage.frame().hit(joint).is_some());
         }
         assert!(h.stage.is_settled() && h.stage.next_deadline().is_none());
         assert_eq!(h.ticks(144 * 4), 0);
@@ -398,12 +413,11 @@ fn mixed_width_rows_bridge_and_scroll_up_from_both_bottom_corners() {
         h.ticks(180);
         let dots = entry(&h).midpoint();
         let first = open(&mut h);
-        near(first.width, 34.);
+        near(first.width, 235.);
         let mut previous = h.blob(&DOCK).contour;
         for i in 0..6 {
             let current = h.blob(&BlobId::Anchor(Anchor::More(None, i))).contour;
-            near(current.rect().bottom(), previous.rect().y - 6.);
-            near(contour_gap(previous, current), 6.);
+            assert!(current.rect().bottom() >= previous.rect().y);
             let bridge = Point::new(dots.x, previous.rect().y - 3.);
             assert!(h.stage.frame().hit(bridge).is_some());
             previous = current;
@@ -497,63 +511,58 @@ fn keyboard_can_reach_the_last_hidden_member_in_a_short_work_area() {
     assert!(!h.stage.navigating());
 }
 
-fn open_with_play(h: &mut Host) -> Rect {
-    let mut a = timer(3);
-    a.views.compact_trailing = Some(View::button(View::symbol("Play")).key("play"));
-    h.upsert(a);
-    open(h)
-}
-
-fn play_button(h: &Host) -> Option<Point> {
-    let mut point = None;
-    h.stage.draw_commands(|c| {
-        if c.owner == &Owner::Activity(id("T3")) && matches!(c.paint, Paint::Button(_)) {
-            point = Some(c.rect.midpoint());
-        }
-    });
-    point
-}
-
 #[test]
-fn a_moving_button_cannot_activate_the_new_owner_of_its_old_row() {
+fn scrolling_cannot_activate_the_next_activity_at_the_old_position() {
     for reduced in [false, true] {
         let mut h = timers(10, reduced);
-        let first = open_with_play(&mut h);
-        let old = play_button(&h).unwrap();
-        h.input(Input::Wheel {
-            point: first.midpoint(),
-            delta: -120,
-        });
-        h.click(old);
-        for _ in 0..6 {
-            h.tick();
-            if let Some(point) = play_button(&h) {
-                h.click(point);
-            }
-        }
-        assert!(h.stage.more_open() && h.stage.drain_events().next().is_none());
+        let point = open(&mut h).midpoint();
+        h.input(Input::Wheel { point, delta: -120 });
+        h.click(point);
         h.ticks(180);
-        let now = play_button(&h).unwrap();
-        assert!(now.y < old.y);
-        h.click(now);
-        assert!(
-            matches!(h.stage.drain_events().next(), Some(StageEvent::Click {
-            owner: Owner::Activity(target), ..
-        }) if target == id("T3"))
+        assert!(h.stage.more_open());
+        h.click(point);
+        assert_eq!(
+            h.stage.presentation(&id("T3")),
+            Some(Presentation::Expanded)
         );
     }
 }
 
 #[test]
-fn row_buttons_menu_and_drag_target_the_real_activity_and_never_persist_the_list() {
+fn more_rows_show_only_plugin_and_current_activity_shortcut() {
+    let mut h = timers(3, false);
+    let mut p = policy();
+    p.name = Some("计时器".into());
+    h.input(Input::Configure("test".into(), p));
+    let mut a = timer(2);
+    a.views.plugin_icon = Some(View::symbol("Timer"));
+    a.views.compact_leading = Some(View::button(View::text("开始", TextStyle::Label)));
+    h.upsert(a);
+    open(&mut h);
+    for (target, expected) in [("T2", "Ctrl+Alt+T"), ("T3", "—")] {
+        h.stage
+            .set_activity_hotkeys([(id(target), "Ctrl+Alt+T".parse().unwrap())].into());
+        h.ticks(180);
+        let mut ink = vec![];
+        let mut icon = None;
+        h.stage.draw_commands(|c| {
+            if *c.blob == FIRST {
+                match c.paint {
+                    Paint::Text(t) => ink.push(t.text.content.as_ref()),
+                    Paint::Symbol(s) => icon = Some(s.id),
+                    _ => panic!("更多行不应有插件控件"),
+                }
+            }
+        });
+        assert_eq!(ink, ["计时器", expected]);
+        assert_eq!(icon, island_core::view::SymbolId::parse("Timer"));
+    }
+}
+
+#[test]
+fn row_menu_and_drag_target_the_real_activity_and_never_persist_the_list() {
     let mut h = timers(4, false);
-    open_with_play(&mut h);
-    h.click(play_button(&h).unwrap());
-    assert!(
-        matches!(h.stage.drain_events().next(), Some(StageEvent::Click {
-        owner: Owner::Activity(target), ..
-    }) if target == id("T3"))
-    );
+    open(&mut h);
     let p = h.segment_center("T2");
     h.input(Input::Down(p, Gesture::Right));
     h.input(Input::Up(p));
@@ -585,7 +594,7 @@ fn row_buttons_menu_and_drag_target_the_real_activity_and_never_persist_the_list
 }
 
 #[test]
-fn opening_from_a_row_respects_the_compact_page_mapping() {
+fn opening_from_a_more_row_uses_the_initial_page() {
     let mut h = timers(2, false);
     let mut a = timer(2);
     a.views.compact_leading = Some(View::symbol("Clock").key("dial"));
@@ -608,7 +617,7 @@ fn opening_from_a_row_respects_the_compact_page_mapping() {
             page = c.progress;
         }
     });
-    assert_eq!(page, Some(1.));
+    assert_eq!(page, Some(0.));
 }
 
 #[test]
@@ -653,7 +662,10 @@ fn threshold_cancels_only_the_click_and_the_body_can_still_expand_or_tear_out() 
         h.stage.presentation(&id("T1")),
         Some(Presentation::Expanded)
     );
-    assert_eq!(h.stage.segments(&DOCK).count(), 1);
+    assert_eq!(
+        h.stage.segments(&DOCK).last().unwrap().kind,
+        SegmentKind::Selector
+    );
     h.input(Input::OutsideDown);
     h.ticks(180);
     open(&mut h);
@@ -667,7 +679,10 @@ fn threshold_cancels_only_the_click_and_the_body_can_still_expand_or_tear_out() 
     h.ticks(180);
     h.click(h.center(Anchor::Dock));
     assert_eq!(h.stage.presentation(&id("T2")), Some(Presentation::Compact));
-    assert_eq!(h.stage.segments(&DOCK).count(), 1);
+    assert_eq!(
+        h.stage.segments(&DOCK).last().unwrap().kind,
+        SegmentKind::Selector
+    );
 }
 
 #[test]
@@ -682,7 +697,7 @@ fn leaving_the_last_row_starts_one_collapse_then_a_new_return_delay() {
     for i in 1..=60 {
         let t = i as f32 / 60.;
         let p = Point::new(
-            start.x + t * 65.,
+            start.x + t * (last.midpoint().x - start.x),
             start.y + t * (last.midpoint().y - start.y),
         );
         h.stage.sample_pointer(Some(p), h.now);
@@ -742,7 +757,7 @@ fn reordering_ending_or_scrolling_cancels_an_old_row_press() {
     assert_eq!(h.stage.presentation(&id("T1")), Some(Presentation::Compact));
     assert!(h.stage.drain_events().next().is_none());
     h.input(Input::Command(HostCommand::End(id("T1"))));
-    assert!(!h.stage.more_open());
+    assert!(h.stage.more_open());
     assert!(h.stage.arbiter().decision().dock.is_empty());
 }
 

@@ -92,12 +92,15 @@ fn is_text(paint: &Paint) -> bool {
 }
 
 pub(crate) fn more_opacity(body: &Body) -> f32 {
-    // 液桥共用整簇裁剪，行高不足时先收回墨迹。退场时 Blob 缩向三点，单元仍保留完整行高。
+    // 行内内容保持原尺寸，等两侧文字都进入面板再淡入。退场时单元仍保留完整尺寸。
     let Some(row) = body.segments.first() else {
         return 0.;
     };
     let scale = row.geom.height.target / crate::geometry::MIN_COMPACT.height;
-    crate::geometry::smoothstep(22. * scale, 32. * scale, body.geom.height.value)
+    let width = row.geom.width.target;
+    crate::geometry::smoothstep(22. * scale, 32. * scale, body.geom.height.value).min(
+        crate::geometry::smoothstep(0.94 * width, width, body.geom.width.value),
+    )
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -1241,6 +1241,8 @@ fn on_demand_is_draggable_and_a_detached_blob_ignores_the_wheel() {
         point: dock,
         delta: 60,
     });
+    assert!(h.stage.arbiter().decision().dock.is_empty());
+    h.click(dock);
     assert_eq!(
         h.stage.arbiter().decision().dock.first().cloned(),
         Some(Owner::Activity(id("spare")))

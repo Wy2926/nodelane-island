@@ -104,7 +104,7 @@ impl<M: TextMeasurer> Stage<M> {
         if open_from.is_empty() {
             return None;
         }
-        // 更多行、侧边读数和锚点都能承载 Compact，以实际命中的那条为准。
+        // 侧边读数和锚点都能承载插件的 Compact，以实际命中的那条为准。
         let body = self.body(&blob)?;
         let mut page = None;
         // 只让已映射的显式图元按绘制顺序覆盖命中，环中心的普通文字不挡住环。

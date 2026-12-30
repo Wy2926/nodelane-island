@@ -302,7 +302,7 @@ impl<M: TextMeasurer> Stage<M> {
             }
         }
         Some(
-            if hit.blob.dock() && target.segments.is_empty() && !target.anchor {
+            if hit.blob.dock() && !target.has_content() && !target.anchor {
                 Context::Idle {
                     auto_hide: self.auto_hide_dock,
                 }

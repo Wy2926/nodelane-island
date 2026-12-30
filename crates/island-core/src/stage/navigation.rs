@@ -329,14 +329,16 @@ impl<M: TextMeasurer> Stage<M> {
                     false,
                 ));
             }
-            if body.segments.len() > 1
+            if (body.segments.len() > 1
+                || hit.blob.more()
+                || matches!(hit.owner, Some(Owner::Overflow(_))))
                 && let Some(segment) = segment
             {
                 let rect =
                     crate::motion::scaled(segment.rect, segment.rect.midpoint(), segment.scale);
                 return Some((
                     Contour::new(rect, rect.capsule_radius(), 2.),
-                    None,
+                    hit.blob.more().then_some(hit.blob),
                     SurfaceId::Root,
                     false,
                 ));
@@ -487,7 +489,13 @@ impl<M: TextMeasurer> Stage<M> {
                 slider: None,
                 blocked: false,
             };
-            if target.segments.is_empty() && !target.anchor {
+            if target.id.dock()
+                && !target.segments.is_empty()
+                && self.arbiter.can_summon_on_demand()
+            {
+                // Idle 正文仍唤出首项，Tab 可直接转到旁边的三点。
+                targets.push(hit.clone());
+            } else if !target.has_content() && !target.anchor {
                 // 黑条按原布局顺序占一位；没有常驻或可唤出单元的 Dock 仍按 Idle 排最后。
                 if self.auto_hide(anchor).is_bar()
                     && (!self.arbiter.decision().members(anchor).is_empty()
@@ -510,7 +518,10 @@ impl<M: TextMeasurer> Stage<M> {
                 target
                     .segments
                     .iter()
-                    .filter(|s| !controls || matches!(s.owner, Owner::Overflow(_)))
+                    .filter(|s| match s.owner {
+                        Owner::Overflow(_) => self.has_more(anchor),
+                        _ => !controls,
+                    })
                     .map(|s| Hit {
                         owner: Some(s.owner.clone()),
                         ..hit.clone()

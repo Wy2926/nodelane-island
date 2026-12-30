@@ -19,6 +19,13 @@ fn at_attachment_edge(mut slot: Rect, expansion: Rect, anchor: Point, side: bool
 }
 
 impl Target {
+    // Idle 可能只有常驻三点，仍按空胶囊处理。
+    pub(super) fn has_content(&self) -> bool {
+        self.segments
+            .first()
+            .is_some_and(|s| !matches!(s.owner, Owner::Overflow(_)))
+    }
+
     // 侧边读数与 peek 也用 Expanded Blob，但不占用用户展开位。
     pub(super) fn expansion(&self) -> Option<(Anchor, &Owner)> {
         let BlobId::Expanded(anchor) = self.id else {
@@ -170,9 +177,17 @@ impl<M: TextMeasurer> Stage<M> {
                 }
             }
             Form::Compact(kind, limit) => {
+                let row;
+                let v = if let (CompactKind::More, Owner::Activity(id)) = (kind, owner) {
+                    row = self.more_views(id, v, metrics.segment_slot_gap);
+                    &row
+                } else {
+                    v
+                };
                 // 展开迁移只测量留下的内容，不读写收起时的宽度。
                 let retained = if let Owner::Activity(id) = owner
                     && omit.is_none()
+                    && kind != CompactKind::More
                     && v.compact_mode() == Some(CompactMode::Stable)
                 {
                     let widths = self.compact_widths.entry(id.clone()).or_default();
@@ -223,11 +238,7 @@ impl<M: TextMeasurer> Stage<M> {
             // Header 未声明图标或图片不可读时，沿用偏好卡片的通用插件符号。
             Form::Icon => layout::narrow(
                 v,
-                Some(
-                    v.plugin_icon
-                        .as_ref()
-                        .unwrap_or(&crate::view::View::symbol("\u{eca5}")),
-                ),
+                Some(&v.plugin_icon()),
                 layout::Slot::Minimal,
                 metrics.minimal_height,
                 prune,
@@ -438,7 +449,7 @@ impl<M: TextMeasurer> Stage<M> {
             if a == Anchor::Dock
                 && !moving
                 && !raised
-                && segments.is_empty()
+                && (bar || self.arbiter.decision().dock.is_empty())
                 && self.positioning.temporary.take().is_some()
             {
                 // 同批清空再发布相同尺寸的单元，也必须通知插件重算。
