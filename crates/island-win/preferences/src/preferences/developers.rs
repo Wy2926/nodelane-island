@@ -7,7 +7,7 @@ use island_http::Network;
 use std::{io::Cursor, sync::Arc};
 
 const PROJECT: &str = "Wy2926/nodelane-island";
-const DEVELOPERS: [(&str, &str, &str); 2] = [
+const DEVELOPERS: [(&str, &str, &str); 3] = [
     (
         "Wy2926",
         "原作者 · 项目维护",
@@ -17,6 +17,11 @@ const DEVELOPERS: [(&str, &str, &str); 2] = [
         "HXH266",
         "偏好界面 · 交互设计",
         "重整偏好首页分组与导航，拆分插件商店和已安装插件，优化通知分组、停靠示意图和托盘菜单。",
+    ),
+    (
+        "wake1999",
+        "桌面交互 · 运行时优化",
+        "新增「截图和录屏时隐藏」与「活动进行时保持显示」，改进编辑框聚焦与数字滚动效果，降低插件消息处理开销。",
     ),
 ];
 
@@ -187,7 +192,12 @@ impl Panel {
         let c = self.colors;
         let wall = &self.developers;
         let mut portrait = |u: &Contributor| w.use_asset::<Avatar>(&u.id, cx).flatten();
-        let mut cards = div().grid().grid_cols(2).w_full().gap(space::MD);
+        let columns = if width < layout::TOOLBAR_WRAP_AT {
+            1
+        } else {
+            DEVELOPERS.len() as u16
+        };
+        let mut cards = div().grid().grid_cols(columns).w_full().gap(space::MD);
         for (name, role, bio) in DEVELOPERS {
             let image = wall
                 .users
