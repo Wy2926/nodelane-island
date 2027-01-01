@@ -74,6 +74,7 @@ pub(super) struct Panel {
     pub fields: Fields,
     pub previews: Previews,
     pub page: Page,
+    pub developers: super::developers::Developers,
     pub home_preview: Option<ChannelId>,
     pub font_names: Vec<SharedString>,
     pub colors: Colors,
@@ -204,6 +205,7 @@ impl Panel {
             previews: Previews::default(),
             fields: Fields::default(),
             page: Page::Environment,
+            developers: Default::default(),
             home_preview: None,
             font_names: Vec::new(),
             focus,
@@ -593,6 +595,7 @@ impl Panel {
             // 安装期间重开窗口也停在「关于」，避免宿主退出时丢失新草稿。
             if self.installing() {
                 self.page = Page::About;
+                self.developers.active = false;
             }
             let draft = self.draft().map(|(id, d)| (id, d.draft_id));
             if draft.is_none() {
@@ -954,7 +957,7 @@ impl Panel {
             Page::Environment => self.environment(width, w, cx),
             Page::Shortcuts => self.shortcuts_page(cx),
             Page::Mcp => self.mcp_page(cx),
-            Page::About => self.about(width, cx),
+            Page::About => self.about(width, w, cx),
         }
     }
 
