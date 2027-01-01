@@ -196,6 +196,129 @@ fn real_taskbar_drag_and_hit_regions() -> Result<(), Error> {
     Ok(())
 }
 
+struct TaskbarMenu(POINT);
+
+impl TaskbarMenu {
+    fn open(at: POINT) -> Result<Self, Error> {
+        let mut cursor = POINT::default();
+        // SAFETY: 只读写光标位置；失败时没有注入输入。
+        unsafe {
+            GetCursorPos(&mut cursor)?;
+            SetCursorPos(at.x, at.y)?;
+        }
+        let menu = Self(cursor);
+        let mouse = |flags| INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dwFlags: flags,
+                    ..Default::default()
+                },
+            },
+        };
+        if send_input(&[mouse(MOUSEEVENTF_RIGHTDOWN), mouse(MOUSEEVENTF_RIGHTUP)]) != 2 {
+            return Err(Error::Check("USER32 did not insert the taskbar click"));
+        }
+        Ok(menu)
+    }
+
+    fn visible() -> bool {
+        let mut last = None;
+        // SAFETY: 只枚举顶层窗口并读取可见性。
+        unsafe {
+            while let Ok(hwnd) = FindWindowExW(None, last, w!("Xaml_WindowedPopupClass"), None) {
+                if IsWindowVisible(hwnd).as_bool() {
+                    return true;
+                }
+                last = Some(hwnd);
+            }
+        }
+        false
+    }
+}
+
+impl Drop for TaskbarMenu {
+    fn drop(&mut self) {
+        let escape = |flags| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VK_ESCAPE,
+                    dwFlags: flags,
+                    ..Default::default()
+                },
+            },
+        };
+        // 菜单未打开时不发 Esc，以免误入用户的前台窗口。
+        if Self::visible() {
+            send_input(&[escape(KEYBD_EVENT_FLAGS(0)), escape(KEYEVENTF_KEYUP)]);
+        }
+        // SAFETY: 恢复夹具移动前的光标位置，失败不影响其他清理。
+        let _ = unsafe { SetCursorPos(self.0.x, self.0.y) };
+    }
+}
+
+fn send_input(events: &[INPUT]) -> u32 {
+    // SAFETY: 数组在调用期间有效，元素大小与 INPUT ABI 一致。
+    unsafe { SendInput(events, size_of::<INPUT>() as i32) }
+}
+
+#[test]
+#[ignore = "会短暂移动鼠标并打开任务栏菜单，需要 Windows 11 主屏底部任务栏右侧至少 184 DIP 空隙"]
+fn real_taskbar_menu_leaves_the_docked_capsule_in_its_slot() -> Result<(), Error> {
+    let _desktop = init_desktop()?;
+    let mut app = App::new(true)?;
+    let d = app.display;
+    let desktop = Desktop::load(app.target, d, app.scale)?;
+    app.apply_layout(app.target, d, Some(desktop), Duration::ZERO)?;
+    app.stage.handle(
+        Input::DockPosition(island_core::DockPosition::TaskbarRight),
+        Duration::ZERO,
+    );
+    app.taskbar = Some(taskbar::Watcher::start(app.render_window.0)?);
+    let (_sender, receiver) = mailbox::channel(&app.monitor_point)?;
+    let start = Instant::now();
+    let run = |app: &mut App, time: Duration, done: &dyn Fn(&App) -> bool| {
+        let end = Instant::now() + time;
+        while !done(app) && Instant::now() < end {
+            wait(receiver.event(), Some(Duration::from_millis(20)))?;
+            app.messages(&receiver, start, &mut |_| {})?;
+        }
+        Ok::<_, Error>(done(app))
+    };
+    let docked = |app: &App| app.stage.taskbar_slot().is_some();
+    assert!(run(&mut app, Duration::from_secs(8), &docked)?);
+    let slot = app.stage.taskbar_slot();
+    let bar = app
+        .gaps
+        .iter()
+        .find(|g| g.bounds == d.taskbar_bounds())
+        .unwrap();
+    let moved = |app: &App| app.stage.taskbar_slot() != slot;
+    assert!(!TaskbarMenu::visible(), "先关闭已打开的系统菜单");
+    let menu = TaskbarMenu::open(POINT {
+        x: bar.right.start + 4,
+        y: (bar.bounds.top + bar.bounds.bottom) / 2,
+    })?;
+    run(&mut app, Duration::from_secs(3), &|app| {
+        moved(app) || TaskbarMenu::visible()
+    })?;
+    assert!(!moved(&app) && TaskbarMenu::visible());
+    for _ in 0..5 {
+        app.taskbar.as_ref().unwrap().refresh();
+        assert!(!run(&mut app, Duration::from_millis(200), &moved)?);
+    }
+    assert!(TaskbarMenu::visible(), "菜单须在整个测量期间保持打开");
+    drop(menu);
+    run(&mut app, Duration::from_secs(3), &|app| {
+        moved(app) || !TaskbarMenu::visible()
+    })?;
+    assert!(!moved(&app) && !TaskbarMenu::visible());
+    app.taskbar.as_ref().unwrap().refresh();
+    assert!(!run(&mut app, Duration::from_secs(1), &moved)?);
+    Ok(())
+}
+
 fn mixed_dpi_screens() -> [Display; 2] {
     [(0, 0, 1.), (-1200, -135, 1.5)].map(|(left, top, scale)| {
         let rect = RECT {

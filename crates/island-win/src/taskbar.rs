@@ -82,13 +82,40 @@ fn window_band(hwnd: HWND) -> Option<u32> {
         .then_some(band)
 }
 
+enum Measurement {
+    Ready(Gaps),
+    /// Windows 11 打开任务栏菜单时，UIA 用弹出层替换整棵控件树，关闭后才恢复。
+    Covered,
+    Missing,
+}
+
+impl Measurement {
+    /// 菜单不改变系统按钮布局，打开期间沿用同一任务栏在原边界内的上次实测空隙。
+    /// 单独保留实测值，控件树切换途中读到一次残缺结果后仍能恢复。
+    fn resolve(self, measured: &mut Vec<Gaps>, hwnd: HWND, bounds: RECT) -> Option<Gaps> {
+        match self {
+            Self::Ready(gaps) => {
+                measured.retain(|g| g.hwnd() != hwnd);
+                measured.push(gaps.clone());
+                Some(gaps)
+            }
+            Self::Covered => measured
+                .iter()
+                .find(|g| g.hwnd() == hwnd && g.bounds == bounds)
+                .cloned(),
+            Self::Missing => None,
+        }
+    }
+}
+
 fn measure(
     uia: &IUIAutomation,
     root: &IUIAutomationElement,
     hwnd: HWND,
     bounds: RECT,
-) -> Result<Option<Gaps>> {
+) -> Result<Measurement> {
     let mut start = None;
+    let mut covered = false;
     let mut tray = bounds.right;
     let mut controls = Vec::new();
     // SAFETY: 缓存和元素都在当前 MTA 内使用；一次读取子树，只取布局属性，不读取窗口标题。
@@ -107,6 +134,8 @@ fn measure(
             root.FindAllBuildCache(TreeScope_Descendants, &uia.CreateTrueCondition()?, &cache)?;
         for i in 0..nodes.Length()? {
             let e = nodes.GetElement(i)?;
+            let class = e.CachedClassName()?;
+            covered |= class == "Xaml_WindowedPopupClass";
             let r = e.CachedBoundingRectangle()?;
             if r.left >= r.right
                 || r.top >= r.bottom
@@ -117,7 +146,6 @@ fn measure(
             {
                 continue;
             }
-            let class = e.CachedClassName()?;
             let id = e.CachedAutomationId()?;
             if class == "TrayNotifyWnd" || id == "SystemTrayIcon" || id == "NotifyItemIcon" {
                 tray = tray.min(r.left);
@@ -141,7 +169,11 @@ fn measure(
             }
         }
     }
-    Ok(start.map(|s| gaps(hwnd, bounds, s, tray, &controls)))
+    Ok(match start {
+        Some(s) => Measurement::Ready(gaps(hwnd, bounds, s, tray, &controls)),
+        None if covered => Measurement::Covered,
+        None => Measurement::Missing,
+    })
 }
 
 fn gaps(hwnd: HWND, bounds: RECT, start: RECT, tray: i32, controls: &[(RECT, bool)]) -> Gaps {
@@ -292,6 +324,7 @@ fn watch(target: HWND, state: Arc<State>, changed: Changed, rx: mpsc::Receiver<(
         };
         let mut subscribed: Vec<(HWND, IUIAutomationElement)> = Vec::new();
         let mut previous = Vec::new();
+        let mut measured = Vec::new();
         while rx.recv().is_ok() {
             let active = state.active.load(Ordering::Acquire);
             let mut next = Vec::new();
@@ -303,6 +336,7 @@ fn watch(target: HWND, state: Arc<State>, changed: Changed, rx: mpsc::Receiver<(
                     windows.push(hwnd);
                 }
             }
+            measured.retain(|g: &Gaps| windows.contains(&g.hwnd()));
             subscribed.retain(|(hwnd, root)| {
                 let keep = active && windows.contains(hwnd);
                 if !keep {
@@ -338,7 +372,8 @@ fn watch(target: HWND, state: Arc<State>, changed: Changed, rx: mpsc::Receiver<(
                 let mut bounds = RECT::default();
                 if IsWindowVisible(hwnd).as_bool()
                     && GetWindowRect(hwnd, &mut bounds).is_ok()
-                    && let Ok(Some(gaps)) = measure(&uia, &root, hwnd, bounds)
+                    && let Ok(measurement) = measure(&uia, &root, hwnd, bounds)
+                    && let Some(gaps) = measurement.resolve(&mut measured, hwnd, bounds)
                 {
                     next.push(gaps);
                 }
@@ -392,6 +427,52 @@ fn incomplete_taskbar_snapshot_does_not_expose_system_controls() {
     ]);
     assert_eq!(complete.left, 160..600);
     assert_eq!(complete.right, 1220..1680);
+}
+
+#[test]
+fn taskbar_menu_keeps_only_the_same_taskbars_last_gaps() {
+    let bounds = RECT {
+        left: 0,
+        top: 1032,
+        right: 1920,
+        bottom: 1080,
+    };
+    let moved = RECT {
+        top: 1020,
+        ..bounds
+    };
+    let last = Gaps {
+        window: 1,
+        bounds,
+        left: 160..600,
+        right: 1220..1680,
+    };
+    let hwnd = last.hwnd();
+    let mut measured = Vec::new();
+    let covered =
+        |measured: &mut _, hwnd, bounds| Measurement::Covered.resolve(measured, hwnd, bounds);
+    assert_eq!(covered(&mut measured, hwnd, bounds), None);
+    let ready = Measurement::Ready(last.clone());
+    assert_eq!(
+        ready.resolve(&mut measured, hwnd, bounds),
+        Some(last.clone())
+    );
+    // 残缺结果只影响本次，菜单仍打开时恢复原空隙。
+    assert_eq!(
+        Measurement::Missing.resolve(&mut measured, hwnd, bounds),
+        None
+    );
+    assert_eq!(covered(&mut measured, hwnd, bounds), Some(last.clone()));
+    // Explorer 重建或任务栏移位后没有可沿用的空隙。
+    assert_eq!(covered(&mut measured, HWND(2 as *mut _), bounds), None);
+    assert_eq!(covered(&mut measured, hwnd, moved), None);
+    // 菜单关闭后以新的实测为准，系统按钮占位时立即让出。
+    let crowded = Gaps {
+        left: 600..600,
+        ..last
+    };
+    Measurement::Ready(crowded.clone()).resolve(&mut measured, hwnd, bounds);
+    assert_eq!(covered(&mut measured, hwnd, bounds), Some(crowded));
 }
 
 #[test]
