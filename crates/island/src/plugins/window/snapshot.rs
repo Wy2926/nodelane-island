@@ -265,6 +265,12 @@ impl Window {
         let load_sounds = state.environment.version.is_empty() || state.config_error.is_some();
         state.config_error = snapshot.config_error.map(|e| config_error(e.line));
         let environment = &mut state.environment;
+        environment.mcp = self
+            .runtime
+            .writers
+            .config
+            .mcp()
+            .map(|mcp| mcp.snapshot(&snapshot.plugins));
         // 只在开窗、配置修复和导入或移除时读取目录，诊断更新不重复扫描。
         if load_sounds && state.config_error.is_none() {
             match self.runtime.local_sounds() {

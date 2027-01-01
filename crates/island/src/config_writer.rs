@@ -2,6 +2,7 @@
 
 mod draft;
 mod edit;
+mod mcp;
 mod worker;
 pub use worker::{ConfigWriter, LiveSettings, TransactionError};
 

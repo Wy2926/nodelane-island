@@ -12,6 +12,8 @@ dev-tools = []
 base64 = "0.22"
 island-http = { path = "../island-http" }
 image.workspace = true
+# MCP 声明和请求共用编译后的 JSON Schema 2020-12。禁用文件和 HTTP 解析器。
+jsonschema = { version = "0.68", default-features = false }
 island-core = { path = "../island-core" }
 # 在插件线程用与 GPUI 相同的解析器限制 Markdown 树深，避免偏好进程递归排版时栈溢出。
 markdown = "1"
@@ -26,6 +28,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "unbounded_depth"] }
 spdx = "0.13"
 thiserror = "2"
+# 复用 HTTP 层的 watch，在发送途中撤销登记时唤醒接收方，不轮询或创建运行时。
+tokio = { version = "1", features = ["sync"] }
 toml = "0.8"
 toml_edit = { version = "=0.22.27", features = ["serde"] }
 tracing = "0.1"

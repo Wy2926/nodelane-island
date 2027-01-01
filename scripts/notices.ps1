@@ -111,6 +111,9 @@ $siblings = @{
     'rust-i18n-macro'   = 'rust-i18n v4.2.4/LICENSE'
     'rust-i18n-support' = 'rust-i18n v4.2.4/LICENSE'
     'gpui-kit-assets'   = 'gpui-component v0.13.0/LICENSE-APACHE'
+    'jsonschema-graph'  = 'jsonschema v0.68.0/LICENSE'
+    'jsonschema-regex'  = 'jsonschema v0.68.0/LICENSE'
+    'jsonschema-value'  = 'jsonschema v0.68.0/LICENSE'
 }
 $upstreamMit = @{
     'lyon_geom'            = 'Copyright (c) 2013 Nicolas Silva'
@@ -119,15 +122,17 @@ $upstreamMit = @{
     'profiling'            = 'Copyright (c) 2020 Philip Degarmo and other contributors'
     'profiling-procmacros' = 'Copyright (c) 2020 Philip Degarmo and other contributors'
     'taffy'                = "Copyright (c) 2018 Visly Inc.`nCopyright (c) 2026 Taffy Authors"
+    'uuid-simd'            = 'Copyright (c) 2021 Nugine'
+    'vsimd'                = 'Copyright (c) 2021 Nugine'
     'zune-inflate'         = 'Copyright (c) 2022 zune-image developers'
 }
 
 # 这些包的源码另有署名（含 Chromium、Android、Skia 等），根许可未覆盖所有年份和作者。
 $sourceCredits = @(
-    'accesskit', 'accesskit_consumer', 'accesskit_windows', 'arrayvec', 'enum-iterator', 'enum-iterator-derive',
-    'euclid', 'flate2', 'float-cmp', 'html5ever', 'icu_provider', 'idna', 'image', 'kurbo', 'lock_api', 'log',
-    'moxcms', 'nohash-hasher', 'num-traits', 'parking_lot', 'parking_lot_core', 'polycool', 'pxfm', 'rand',
-    'rand_chacha', 'rand_core', 'resvg', 'ring', 'ryu', 'simplecss', 'socket2', 'spin', 'string_cache', 'svgtypes', 'tiny-skia',
+    'accesskit', 'accesskit_consumer', 'accesskit_windows', 'arrayvec', 'bit-set', 'bit-vec', 'enum-iterator', 'enum-iterator-derive',
+    'euclid', 'fancy-regex', 'flate2', 'float-cmp', 'html5ever', 'icu_provider', 'idna', 'image', 'kurbo', 'lock_api', 'log',
+    'moxcms', 'nohash-hasher', 'num-bigint', 'num-integer', 'num-traits', 'parking_lot', 'parking_lot_core', 'polycool', 'pxfm', 'rand',
+    'rand_chacha', 'rand_core', 'resvg', 'ring', 'ryu', 'simplecss', 'socket2', 'spin', 'string_cache', 'subtle', 'svgtypes', 'tiny-skia',
     'tiny-skia-path', 'toml', 'triomphe', 'unicode-bidi', 'unicode-id', 'unicode-script', 'unicode-segmentation',
     'unicode-width', 'untrusted', 'url', 'usvg', 'xml5ever', 'zerocopy', 'zerocopy-derive'
 )
@@ -148,7 +153,7 @@ foreach ($id in $packages.Keys) {
         $file = [IO.Path]::GetFileName($path)
         if ($file -notmatch '^((UN)?LICEN[CS]E|COPYRIGHT|COPYING|NOTICE|AUTHORS|THIRD[-_]PARTY)([-._]|$)') { continue }
         # OR 分支优先随附 MIT、BSD 或 Boost；AND 分支及独立声明须全部保留。
-        if ($file -like 'LICENSE-APACHE*' -and $p.license -ne 'Apache-2.0') {
+        if ($file -match '^LICENSE[-.]APACHE' -and $p.license -ne 'Apache-2.0') {
             $audit.Add($file)
             continue
         }
@@ -201,6 +206,13 @@ foreach ($id in $packages.Keys) {
             Add-Excerpt 'curl/lib/vtls/schannel.c' 9 10
             Add-Excerpt 'curl/lib/vtls/schannel.h' 10 10
         }
+        '^fancy-regex$' {
+            Add-Excerpt 'src/input.rs' 9 9
+            Add-Excerpt 'src/lib.rs' 237 237
+        }
+        '^fluent-uri$' {
+            if ($p.version -eq '0.4.1') { Add-Excerpt 'src/utf8.rs' 1 1 }
+        }
         '^futures-channel$' { Add-Excerpt 'src/mpsc/queue.rs' 1 26 }
         '^granit-parser$' {
             foreach ($name in 'ChenYuheng-MIT', 'ChenYuheng-Apache', 'Ethiraric-MIT', 'Ethiraric-Apache') {
@@ -221,6 +233,13 @@ If the files date.c, newstrftime.3, and strftime.c are present, they
 contain material derived from BSD and use the BSD 3-clause license.
 '@
         }
+        '^jsonschema$' {
+            Add-Notice 'JSON Schema meta-schemas in jsonschema and referencing (BSD-3-Clause)' (Read-Text "$PSScriptRoot\licenses\json-schema-BSD-3-Clause")
+        }
+        '^jsonschema-value$' {
+            Add-Excerpt 'src/unique.rs' 10 11
+            Add-Notice 'src/unique.rs' 'Adapted by jsonschema-value from Sven Marnach, https://stackoverflow.com/a/60884343 (CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/).'
+        }
         '^libm$' {
             Add-Excerpt 'src/math/acos.rs' 2 11
             Add-Excerpt 'src/math/pow.rs' 2 10
@@ -235,6 +254,7 @@ contain material derived from BSD and use the BSD 3-clause license.
             Add-Excerpt 'src/zlib/zlib.h' 1 29
             Add-Excerpt 'src/zlib/trees.c' 3 3
         }
+        '^micromap$'     { Add-Excerpt 'src/map/methods.rs' 2 2 }
         '^option-ext$' {
             # MPL 2.0 §3.2：直接附上可构建的源码，离线收件人也能取得原件。
             $index.Add("  Unmodified source under MPL-2.0 below; archive: https://crates.io/api/v1/crates/option-ext/$($p.version)/download")
@@ -311,7 +331,7 @@ try {
 } finally {
     $sha.Dispose()
 }
-if ($digest -ne '7D09F44EE27FBE2DB67CC039EC87EFAF38713AC0CBB676E13AAA4A0E3D296530') {
+if ($digest -ne 'A95F007FC82C7170B42480FEC054B2393BA40946C5E936BB1A5D80E12FB84587') {
     throw "Release dependencies or notices changed. Check missing files and review docs/third-party.md. Input SHA256: $digest"
 }
 

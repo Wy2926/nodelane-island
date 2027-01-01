@@ -260,8 +260,42 @@ pub enum ThemeStatus {
     Active,
 }
 
+/// 首次使用的本机 MCP 端口。更换后始终使用用户保存的值。
+pub const DEFAULT_MCP_PORT: u16 = 38421;
+
+/// 本机入口的公开状态。设置令牌只经单向命令，凭据内容不回传。
+#[derive(Clone, Default)]
+pub struct McpStatus {
+    pub enabled: bool,
+    pub listening: bool,
+    pub port: u16,
+    pub token_set: bool,
+    pub error: Option<String>,
+    pub items: Arc<[McpItem]>,
+}
+
+#[derive(Clone)]
+pub struct McpItem {
+    pub plugin: Arc<str>,
+    /// 绑定插件、来源、局部名和完整声明，旧页面不能开放新项目。
+    pub key: String,
+    pub label: String,
+    pub description: Arc<str>,
+    pub granted: bool,
+}
+
+#[derive(Clone)]
+pub enum McpEdit {
+    Enable(bool),
+    Retry,
+    Port(u16),
+    Token(Option<String>),
+    Grant(String, bool),
+}
+
 #[derive(Clone)]
 pub struct Environment {
+    pub mcp: Option<McpStatus>,
     pub alert_sound: AlertSound,
     /// 选音键、显示名。重名时只在显示名里附加短摘要。
     pub local_sounds: Arc<[(String, String)]>,
@@ -295,6 +329,7 @@ pub struct Environment {
 impl Default for Environment {
     fn default() -> Self {
         Self {
+            mcp: None,
             alert_sound: AlertSound::default(),
             local_sounds: Arc::default(),
             monitor_policy: MonitorPolicy::default(),
@@ -404,6 +439,7 @@ pub struct SecretSlot {
 #[derive(Clone)]
 pub enum Command {
     Store(super::store::Action),
+    Mcp(McpEdit),
     Resume,
     Reload(Arc<str>),
     Retry(Arc<str>),

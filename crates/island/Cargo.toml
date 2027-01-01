@@ -26,6 +26,13 @@ ring = "0.17"
 html5ever = "0.27"
 markup5ever_rcdom = "0.3"
 markdown = "1"
+# 本机 MCP 只提供 HTTP/1，复用工作区的异步收发和解析器，避免每个等待中的调用占用线程。
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+tokio = { version = "1", features = ["rt", "net", "sync", "macros"] }
+socket2 = { version = "0.6.7", features = ["all"] }
+subtle = "2"
 
 [dev-dependencies]
 # Release 单元测试同样用隔离的开发源码目录，正式宿主的命令行入口仍由自身 feature 控制。

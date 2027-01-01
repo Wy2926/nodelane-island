@@ -10,6 +10,7 @@ Windows 11 / Windows 10 22H2 x64 · LuaJIT 2.1（Lua 5.1 语义）· 内核 API 
 - [快捷命令](commands.md) — 自动切换 Activity 的入口、声明自定义操作、查询快捷键和请求展开。
 - [加载与事件](runtime.md) — 开发目录、热重载、计时器、[等待进程退出与唤醒统计](runtime.md#等待进程退出)、[时钟快照与进度绑定](views/progress.md#时钟快照与进度绑定)、诊断和恢复。
 - [插件协作](services.md) — 登记、发现、观察插件状态、绑定实例、异步请求与延迟答复、[普通通知和状态同步](services.md#普通通知和状态同步)。
+- [本机 MCP](mcp.md) — 在 Header 中声明工具、文本资源和提示词，登记处理函数，直接或延迟答复，由用户逐项开放给本机 Agent。
 - [HTTP 请求](http.md) — 同步请求、异步回调和取消。
 - [插件数据存储](storage.md) — `island.storage` 键值读写、按前缀列举、批量提交和卸载清理。
 - [Windows 系统通知](notifications.md) — 订阅指定或所有应用、专属适配优先、替换与撤回。

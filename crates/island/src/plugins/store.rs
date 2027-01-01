@@ -1527,10 +1527,13 @@ impl State {
             Action::Uninstall { id, clear_storage } => {
                 ensure!(!self.downloads.contains_key(&id), "该插件正在安装");
                 let release = managed::uninstall(&self.root, &id)?.context("插件未安装")?;
+                // 不等重扫，也不能让随后同来源重装恢复卸载前的开放项。
+                let revoked = self.config.mcp().map(|mcp| mcp.uninstall(&id)).transpose();
                 self.detail = None;
                 // 安装记录已经生效，即使清理失败也要先让偏好窗口移除该插件。
                 let result = (self.refresh)(clear_storage.then_some(release));
                 self.records()?;
+                revoked.context("插件已卸载，但未能保存 MCP 授权变更")?;
                 result.context("插件已卸载，但未能清除插件数据")?;
             }
         }

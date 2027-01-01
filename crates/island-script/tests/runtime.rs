@@ -5,6 +5,8 @@ mod discovery;
 mod http;
 #[path = "runtime/images.rs"]
 mod images;
+#[path = "runtime/mcp.rs"]
+mod mcp;
 #[path = "runtime/prefs.rs"]
 mod prefs;
 #[path = "runtime/publication.rs"]

@@ -242,7 +242,9 @@ impl Panel {
         {
             return;
         }
-        if self.leaving.take().is_some() {
+        if self.mcp_input.is_some() {
+            self.clear_mcp_input(w, cx);
+        } else if self.leaving.take().is_some() {
             self.target = None;
             self.focus.focus(w, cx);
             cx.notify();
@@ -309,6 +311,7 @@ impl Panel {
         if self.post(tab.select(id.clone()), cx).is_none() {
             return;
         }
+        self.clear_mcp_input(w, cx);
         // 从卡片或托盘直达时也露出选中项，之后允许用户独立滚动二级菜单。
         if let Some(index) = self.snapshot.plugins.iter().position(|p| p.id == id) {
             self.plugin_scroll.scroll_to_item(index);
@@ -379,6 +382,7 @@ impl Panel {
     }
 
     fn switch_page(&mut self, page: Page, w: &mut Window, cx: &mut Context<Self>) {
+        self.clear_mcp_input(w, cx);
         self.close_drawer(w, cx);
         self.leave_detail(w, cx);
         self.market.welcome = None;

@@ -2,6 +2,7 @@ use super::market::Market;
 use super::{
     Command, Service, Snapshot, Target,
     form::Fields,
+    mcp::McpField,
     navigation::{Detail, Leave},
     preview::Previews,
     service::Images,
@@ -36,17 +37,19 @@ pub(super) enum Page {
     Plugins,
     Environment,
     Shortcuts,
+    Mcp,
     About,
 }
 
 impl Page {
-    const ALL: [(Self, &'static str, &'static str); 7] = [
+    const ALL: [(Self, &'static str, &'static str); 8] = [
         (Self::Environment, "首页", "\u{e80f}"),
         (Self::Overview, "停靠管理", "\u{e8a9}"),
         (Self::Channels, "通知与提醒", "\u{ea8f}"),
         (Self::Shortcuts, "快捷键", "\u{e765}"),
         (Self::Store, "插件商店", "\u{e719}"),
         (Self::Plugins, "已安装插件", "\u{eca5}"),
+        (Self::Mcp, "本机 MCP", "\u{e968}"),
         (Self::About, "关于", "\u{e946}"),
     ];
 }
@@ -93,6 +96,8 @@ pub(super) struct Panel {
     install_serial: u64,
     pub market: Market,
     pub shortcuts: Shortcuts,
+    pub mcp_input: Option<(McpField, Entity<gpui_component::input::InputState>)>,
+    pub mcp_serial: u64,
     pub picking: bool,
     message: Option<(String, Task<()>)>,
     #[cfg(test)]
@@ -217,6 +222,8 @@ impl Panel {
             install_serial: 0,
             market: Market::new(window, cx),
             shortcuts: Shortcuts::new(window, cx),
+            mcp_input: None,
+            mcp_serial: 0,
             picking: false,
             message: None,
             #[cfg(test)]
@@ -260,6 +267,10 @@ impl Panel {
     }
 
     pub fn post(&mut self, command: Command, cx: &mut Context<Self>) -> Option<u64> {
+        let mcp = matches!(command, Command::Mcp(_));
+        if mcp && self.mcp_serial > self.received {
+            return None;
+        }
         let install = matches!(command, Command::InstallUpdate(_));
         let update = install
             || matches!(
@@ -316,6 +327,10 @@ impl Panel {
                 cx.notify();
             })
             .ok()?;
+        if mcp {
+            self.mcp_serial = serial;
+            cx.notify();
+        }
         if update {
             self.update_serial = serial;
             if install {
@@ -803,14 +818,14 @@ impl Panel {
         for (page, label, glyph) in Page::ALL {
             if page == Page::Store {
                 nav = nav.child(div().py(space::SM).child(divider(c)));
+            } else if page == Page::Mcp {
+                nav = nav.child(div().flex_1());
             } else if page == Page::About {
                 let qq = super::environment::qq_button(
                     compact,
                     cx.listener(|p, message: &str, _, cx| p.completed(message.into(), cx)),
                 );
-                nav = nav
-                    .child(div().flex_1())
-                    .child(item(qq, None, layout::NAV_ITEM));
+                nav = nav.child(item(qq, None, layout::NAV_ITEM));
             }
             let selected = page == self.page && self.detail.is_none();
             let updates = page == Page::Plugins && count > 0;
@@ -938,6 +953,7 @@ impl Panel {
             Page::Store | Page::Plugins => self.plugins(width, cx),
             Page::Environment => self.environment(width, w, cx),
             Page::Shortcuts => self.shortcuts_page(cx),
+            Page::Mcp => self.mcp_page(cx),
             Page::About => self.about(width, cx),
         }
     }

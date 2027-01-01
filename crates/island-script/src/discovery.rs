@@ -1,6 +1,7 @@
 //! Discover plugins and read their Header and Settings before starting any VM.
 mod config;
 mod header;
+mod mcp;
 mod packages;
 mod schema;
 
@@ -20,6 +21,7 @@ use island_core::{
     },
     stage::{HidePolicy, ReducedMotionPolicy},
 };
+pub use mcp::{McpDeclaration, McpKind};
 use mlua::{IntoLua, Lua, Table, Value};
 use std::{
     collections::{BTreeMap, btree_map::Entry},
@@ -84,6 +86,7 @@ pub struct PluginSpec {
     pub schema: SettingsSchema,
     pub commands: Arc<[PluginCommand]>,
     pub services: Arc<[ServiceDeclaration]>,
+    pub mcp: Arc<[McpDeclaration]>,
     pub settings_diagnostics: Vec<OverrideDiagnostic>,
     id_line: usize,
     /// Absolute path of the single file or directory plugin's init.lua.

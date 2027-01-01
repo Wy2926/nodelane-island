@@ -10,6 +10,7 @@ mod host;
 mod http;
 mod mailbox;
 pub mod managed;
+pub mod mcp;
 mod native;
 mod notifications;
 pub mod package;
@@ -34,10 +35,10 @@ pub use diagnostics::{
     PluginDiagnostics, PluginLogEntry, PumpStats, UndoNotice,
 };
 pub use discovery::{
-    Discovery, DiscoveryError, OverrideDiagnostic, PluginCommand, PluginSpec, RejectedEntry,
-    ServiceDeclaration, alert_sound_from_overrides, bindings_from_overrides, compact_width_to_toml,
-    discover, dock_position_to_toml, monitor_policy_to_toml, same_toml, setting_from_toml,
-    setting_to_toml,
+    Discovery, DiscoveryError, McpDeclaration, McpKind, OverrideDiagnostic, PluginCommand,
+    PluginSpec, RejectedEntry, ServiceDeclaration, alert_sound_from_overrides,
+    bindings_from_overrides, compact_width_to_toml, discover, dock_position_to_toml,
+    monitor_policy_to_toml, same_toml, setting_from_toml, setting_to_toml,
 };
 pub use host::{
     HostAction, HostError, PluginEvent, PluginHost, PluginRouter, SettingsUpdate, UnloadResult,

@@ -110,6 +110,15 @@
 - [ ] 全新安装默认开启开机自启（Windows 启动项 `NodeLane Island`），关闭后升级不会重开，已有同名命令不覆盖；单实例（第二次启动前置 `NodeLane Island 插件与偏好`）
 - [ ] 托盘提示为 `NodeLane Island`。分别开启和关闭 Windows 动画，右击图标均直接显示完整菜单，静止无周期唤醒；高对比度回退原生菜单。核对鼠标、键盘、失焦关闭、重开及各项操作（插件与偏好、暂停/恢复显示、重载全部插件、编辑 config.toml、退出 NodeLane Island）
 
+## 本机 MCP
+
+用隔离的测试配置和[示例入口](plugin-api/mcp.md#从一个文件开始)分别在 Windows 10 22H2 与 Windows 11 x64 核对[验收条件](design/plugin-mcp.md#验收条件)。测试令牌仅供当次使用。
+
+- [ ] 冷启动不监听。开启后复制本机地址，两个独立客户端分别建立会话，一个保存，另一个读取。同一时刻共用一个插件实例，连接不拉起偏好进程。
+- [ ] 默认地址为 `http://127.0.0.1:38421/mcp`。关闭入口时可预设端口。运行中换端口失败保留原监听，成功后关闭旧会话。重启使用保存的端口，被占用时提示冲突并允许重试或手动更换。
+- [ ] 关闭偏好窗口后监听继续。撤销单项和切换令牌按界面提示生效。未开放的能力即使在客户端旧目录中也不能直接调用。
+- [ ] 核对默认与最小窗口、令牌掩码、退出编辑和逐项开放。运行 `cargo test --locked -p island-preferences mcp_preferences -- --ignored --nocapture --test-threads=1` 导出本页测试截图。
+
 ## NodeLane Island 插件与偏好
 
 在 Windows 桌面将 `ISLAND_PREFS_SHOTS` 设为输出目录，运行 `cargo test --locked -p island-preferences preferences::tests:: -- --ignored --skip interactive_preview --nocapture --test-threads=1`，跳过需手动关窗的预览。仅用测试数据导出当前 GPUI 窗口截图，按[设计规范](design/preferences.md)验收。凭据与私人内容不得入镜。

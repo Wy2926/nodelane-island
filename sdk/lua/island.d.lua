@@ -549,9 +549,41 @@
 ---在 ==Channels== 的 Alert 渠道加 loop = true 可循环响铃，提醒结束或被抢占时停止。省略时只响一次。
 ---目录插件可在 ==Sounds== 中声明 chime = { label = "风铃", file = "sounds/chime.wav" }，由宿主统一播放。
 ---可选 ==Services== 段声明可能提供的入口，如 main = { protocol = "example.document/1" } 或 raw = {}。通过 require "island.services" 登记、发现、异步调用和订阅通知。
+---可选 ==MCP== 段声明工具、文本资源和提示词。仅登记且由用户逐项开放的能力可从本机 MCP 入口访问。
 ---@alias IslandSettingType "toggle"|"number"|"slider"|"select"|"color"|"text"|"tags"|"secret_ref"|"custom"
 
 ---@alias IslandStorageValue boolean|number|string|IslandStorageValue[]|table<string,IslandStorageValue>
+
+---整数限于 ±(2^53−1)。缺失字段为 nil，JSON null 使用 island.mcp.null。
+---@alias IslandMcpValue boolean|number|string|lightuserdata|IslandMcpValue[]|table<string,IslandMcpValue>
+
+---@class IslandMcpMessage
+---@field role "user"|"assistant"
+---@field text string
+
+---成功类别须匹配声明。只有 rejected 的 text 用作工具业务失败的公开说明。
+---@alias IslandMcpResult
+---| {kind: "tool", text: string, structured?: table<string,IslandMcpValue>}
+---| {kind: "resource", text: string}
+---| {kind: "prompt", messages: IslandMcpMessage[]}
+---| {kind: "rejected", text: string}
+---| {kind: "not_found"|"invalid_arguments"|"internal"}
+
+---@class IslandMcpReply
+---@field send fun(self: IslandMcpReply, result: IslandMcpResult): boolean, "closed"? # 只能答复一次。重复或迟到返回 false, "closed"。
+
+---@class IslandMcpRequest
+---@field arguments table<string,IslandMcpValue> # 工具接收参数对象，资源接收空对象，提示词仅接收字符串字段。
+---@field defer fun(self: IslandMcpRequest, on_cancel?: fun()): IslandMcpReply # 仅在处理函数内调用一次，随后不返回任何值。保留句柄至答复。
+
+---@class IslandMcpRegistration
+---@field cancel fun(self: IslandMcpRegistration): boolean # 撤销本次登记并终止未完成调用。
+
+---@class IslandMcp
+---@field register fun(name: string, handler: fun(req: IslandMcpRequest): IslandMcpResult?): IslandMcpRegistration # 仅接受本插件 Header 声明的局部名。
+---@field null lightuserdata
+---@field array fun(items?: IslandMcpValue[]): IslandMcpValue[] # 标记并返回连续数组。省略参数创建空数组，普通空表为对象。
+---@field is_array fun(value: any): boolean
 
 ---按插件 ID 与来源隔离的本机存储。值须可无损表示为 JSON；不存凭据。失败抛出 Lua 错误。
 ---@class IslandStorage
@@ -1095,6 +1127,7 @@
 ---@field ui IslandUI
 ---@field prefs IslandPrefs
 ---@field storage IslandStorage
+---@field mcp IslandMcp
 ---@field secrets IslandSecrets
 ---@field notifications IslandNotifications
 ---@field positioning IslandPositioning # Host 0.4.13+.

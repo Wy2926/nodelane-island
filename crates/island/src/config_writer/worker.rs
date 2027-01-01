@@ -1,6 +1,6 @@
 use super::{
-    ConfigEdit, SyntaxError, Validate, apply, apply_batch, draft, effective_settings, parse,
-    read_file, render_config, setting_override, settings, update_config, utf8, values,
+    ConfigEdit, SyntaxError, Validate, apply, apply_batch, draft, effective_settings, mcp::Mcp,
+    parse, read_file, render_config, setting_override, settings, update_config, utf8, values,
 };
 use anyhow::{Context, Result, ensure};
 use island_core::{
@@ -16,7 +16,7 @@ use std::{
     fmt, io,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread::{self, JoinHandle},
@@ -53,7 +53,7 @@ enum Command {
         Sender<Result<()>>,
     ),
     Policy(Option<String>, Sender<Result<Option<String>>>),
-    Scanned,
+    Scanned(Option<Arc<Mcp>>),
     Commit(Box<PreferenceDraft>, Sender<Result<Table>>),
     Undo(u64, Sender<Result<()>>),
     Flush(Sender<Result<bool>>),
@@ -61,6 +61,7 @@ enum Command {
 }
 
 pub struct ConfigWriter {
+    pub(super) mcp: OnceLock<Arc<Mcp>>,
     tx: Sender<Command>,
     worker: Option<JoinHandle<()>>,
     after_scan: Mutex<Option<Box<dyn Fn() + Send>>>,
@@ -117,6 +118,7 @@ impl ConfigWriter {
                 )
             })?;
         Ok(Self {
+            mcp: OnceLock::new(),
             tx,
             worker: Some(worker),
             after_scan: Mutex::default(),
@@ -229,7 +231,7 @@ impl ConfigWriter {
     }
 
     pub(crate) fn scanned(&self) {
-        let _ = self.send(Command::Scanned);
+        let _ = self.send(Command::Scanned(self.mcp.get().cloned()));
         if let Some(notify) = self.after_scan.lock().expect("scan callback").as_ref() {
             notify();
         }
@@ -1073,7 +1075,7 @@ fn run(
         };
         // 首轮扫描完成后才有可用 Header。被占用的记录下次重扫或退出时重读，解析失败禁止覆盖。
         if let Some(file) = unread
-            && matches!(cmd, Some(Command::Scanned | Command::Stop) | None)
+            && matches!(cmd, Some(Command::Scanned(_) | Command::Stop) | None)
         {
             match cleanup.restore(file) {
                 Ok(found) => {
@@ -1158,7 +1160,10 @@ fn run(
                         }),
                     );
             }
-            Some(Command::Scanned) => {
+            Some(Command::Scanned(mcp)) => {
+                if let Some(mcp) = mcp {
+                    mcp.scanned(router);
+                }
                 // 只恢复已到期的工作；正常重扫不能抢在节流或防抖期限之前。
                 let now = Instant::now();
                 for (due, _) in pending.live.values_mut() {

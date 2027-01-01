@@ -1,4 +1,4 @@
-use super::{PluginCommand, PluginSpec, ReadError, ServiceDeclaration, config, schema};
+use super::{PluginCommand, PluginSpec, ReadError, ServiceDeclaration, config, mcp, schema};
 use island_core::{
     activity::HOST_ALERT_CHANNEL,
     arbiter::PluginPolicy,
@@ -120,6 +120,7 @@ pub(super) fn parse(
     let mut sound_section = None;
     let mut commands = None;
     let mut service_section = None;
+    let mut mcp = None;
     while let Some((n, line)) = lines.next() {
         match line.trim() {
             "" => {}
@@ -137,6 +138,9 @@ pub(super) fn parse(
             }
             "==Services==" if service_section.is_none() => {
                 service_section = Some(lines.section(n, "==/Services==")?)
+            }
+            "==MCP==" if mcp.is_none() => {
+                mcp = Some(mcp::parse(id, &lines.section(n, "==/MCP==")?)?)
             }
             other => {
                 return Err(ReadError::at(
@@ -262,6 +266,7 @@ pub(super) fn parse(
         storage_dir: Default::default(),
         commands: declarations.into(),
         services: services.into(),
+        mcp: mcp.unwrap_or_default(),
         id_line,
         policy: PluginPolicy {
             name: Some(name.as_str().into()),
@@ -388,6 +393,9 @@ impl<'a> Lines<'a> {
         let mut error = None;
         while !self.rest.is_empty() {
             let offset = body.len() - self.rest.len();
+            if end == "==/MCP==" && offset > 256 * 1024 {
+                return Err(ReadError::at(opening, "MCP 声明总计不能超过 256 KiB"));
+            }
             if self.next().is_some_and(|(_, line)| line.trim() == end) {
                 // A literal end marker inside a multiline TOML string is part of the value.
                 match ImDocument::parse(&body[..offset]) {

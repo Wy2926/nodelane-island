@@ -2790,6 +2790,157 @@ fn controls() {
 }
 
 #[test]
+#[ignore = "私有桌面检查本机 MCP 入口、端口更换、掩码输入和逐项开放"]
+fn mcp_preferences() {
+    use super::panel::Page;
+    use island_core::prefs::window::{DEFAULT_MCP_PORT, McpEdit, McpItem, McpStatus};
+    let (tx, rx) = mpsc::channel();
+    let prefs = Preferences::new(move || {
+        let mut snapshot = data::catalog();
+        let item = |label: &str, description: &str, key: &str, granted| McpItem {
+            plugin: "clock".into(),
+            key: key.into(),
+            label: label.into(),
+            description: description.into(),
+            granted,
+        };
+        snapshot.environment.mcp = Some(McpStatus {
+            enabled: true,
+            listening: true,
+            token_set: true,
+            port: DEFAULT_MCP_PORT,
+            error: None,
+            items: Arc::from([
+                item(
+                    "资源 · clock.current",
+                    "读取当前计时。",
+                    "clock@source/current/a",
+                    true,
+                ),
+                item(
+                    "工具 · clock.create",
+                    "创建新的计时。",
+                    "clock@source/create/b",
+                    false,
+                ),
+                item(
+                    "提示词 · clock.review",
+                    "回顾本周专注记录。",
+                    "clock@source/review/c",
+                    false,
+                ),
+            ]),
+        });
+        Box::new(Fixture(snapshot, tx.clone(), Arc::default()))
+    });
+    prefs.open(Target::Home).unwrap();
+    drive(&prefs, |p, w, cx| {
+        w.resize(layout::DEFAULT);
+        p.colors = Colors::new(false, None);
+        p.colors.apply(cx);
+        cx.notify();
+    });
+    settle(&prefs);
+    click(&prefs, 80., 616.);
+    assert_eq!(drive(&prefs, |p, _, _| p.page), Page::Mcp);
+    shot(&prefs, "mcp");
+    click(&prefs, 905., 175.);
+    assert!(drive(&prefs, |p, _, cx| p.mcp_input.as_ref().is_some_and(
+        |(_, input)| input.read(cx).presentation().is_masked()
+    )));
+    type_input(&prefs, "example-token-for-the-ui-fixture-only");
+    shot(&prefs, "mcp-mask");
+    keypress(&prefs, "escape");
+    assert!(drive(&prefs, |p, _, _| p.mcp_input.is_none()));
+    assert!(rx.try_recv().is_err());
+
+    let edit_port = || {
+        click(&prefs, 1010., 245.);
+        assert!(drive(&prefs, |p, _, cx| {
+            let (_, input) = p.mcp_input.as_ref().unwrap();
+            let input = input.read(cx);
+            !input.presentation().is_masked()
+                && input.selected_value().parse().ok()
+                    == p.snapshot.environment.mcp.as_ref().map(|s| s.port)
+        }));
+    };
+    let saved_port = |expected| {
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(3)),
+            Ok(Command::Mcp(McpEdit::Port(port))) if port == expected
+        ));
+        receipt(&prefs, |p, _| {
+            (p.received < p.mcp_serial).then_some(p.mcp_serial)
+        });
+        assert!(drive(&prefs, |p, _, _| p.mcp_input.is_none()));
+    };
+    edit_port();
+    keypress(&prefs, "enter");
+    for invalid in ["", "0", "+80", "80x", "65536"] {
+        keypress(&prefs, "ctrl-a");
+        type_input(&prefs, invalid);
+        keypress(&prefs, "enter");
+        assert!(drive(&prefs, |p, _, _| p.mcp_input.is_some()));
+        assert!(rx.try_recv().is_err());
+    }
+    shot(&prefs, "mcp-port-invalid");
+    keypress(&prefs, "escape");
+    assert!(drive(&prefs, |p, _, _| p.mcp_input.is_none()));
+    edit_port();
+    type_input(&prefs, "41234");
+    click(&prefs, 930., 245.);
+    assert!(drive(&prefs, |p, _, _| p.mcp_input.is_none()));
+    edit_port();
+    type_input(&prefs, "41234");
+    click(&prefs, 80., 92.);
+    assert!(drive(&prefs, |p, _, _| p.page == Page::Environment
+        && p.mcp_input.is_none()));
+    click(&prefs, 80., 616.);
+    assert!(rx.try_recv().is_err());
+    edit_port();
+    type_input(&prefs, "41234");
+    shot(&prefs, "mcp-port");
+    click(&prefs, 1010., 245.);
+    saved_port(41234);
+
+    // 首次使用尚无令牌，或原端口被占用，都能直接更换端口。
+    for (conflict, text, port) in [(false, "1", 1), (true, "65535", 65535)] {
+        drive(&prefs, move |p, _, cx| {
+            let mcp = Arc::make_mut(&mut p.snapshot)
+                .environment
+                .mcp
+                .as_mut()
+                .unwrap();
+            mcp.enabled = conflict;
+            mcp.token_set = conflict;
+            mcp.listening = false;
+            mcp.port = 41234;
+            mcp.error = conflict.then(|| "端口 41234 已被占用。".into());
+            cx.notify();
+        });
+        settle(&prefs);
+        edit_port();
+        type_input(&prefs, text);
+        keypress(&prefs, "enter");
+        saved_port(port);
+    }
+    click(&prefs, 1030., 520.);
+    assert!(matches!(
+        rx.recv_timeout(Duration::from_secs(3)),
+        Ok(Command::Mcp(McpEdit::Grant(key, true))) if key == "clock@source/create/b"
+    ));
+    click(&prefs, 1030., 112.);
+    assert!(matches!(
+        rx.recv_timeout(Duration::from_secs(3)),
+        Ok(Command::Mcp(McpEdit::Enable(false)))
+    ));
+    compact_dark(&prefs);
+    shot(&prefs, "mcp-compact");
+    idle(&prefs);
+    prefs.shutdown().unwrap();
+}
+
+#[test]
 #[ignore = "真实窗口检查分组、示例、窄窗及插件设置"]
 fn appearance_gallery() {
     use super::panel::Page;

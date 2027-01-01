@@ -5,6 +5,7 @@ mod environment;
 mod form;
 mod installed;
 mod market;
+mod mcp;
 mod navigation;
 mod overview;
 mod panel;

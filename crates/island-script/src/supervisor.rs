@@ -169,11 +169,17 @@ pub(crate) fn remove_shadow_until(dir: &Path, deadline: Instant) {
 
 pub struct Supervisor {
     router: PluginRouter,
+    mcp: Arc<crate::mcp::Hub>,
     notifications: Arc<Notifications>,
     worker: Option<JoinHandle<Result<(), HostError>>>,
 }
 
 impl Supervisor {
+    /// 访问主进程中与插件消息泵共用的 MCP 路由。
+    pub fn mcp(&self) -> Arc<crate::mcp::Hub> {
+        self.mcp.clone()
+    }
+
     /// 正式运行只从安装记录发现插件，文件监听仅覆盖 config.toml。
     pub fn installed(
         router: PluginRouter,
@@ -231,14 +237,15 @@ impl Supervisor {
             })?;
         // Desktop startup calls from its bootstrap thread. Only the initial OS
         // handles and directory watches must be ready before returning success.
-        if started.recv().is_err() {
+        let Ok(mcp) = started.recv() else {
             return Err(match worker.join() {
                 Ok(Err(error)) => io::Error::other(error),
                 _ => io::Error::other("plugin supervisor stopped during startup"),
             });
-        }
+        };
         Ok(Self {
             router: routes,
+            mcp,
             notifications,
             worker: Some(worker),
         })
@@ -318,7 +325,7 @@ fn supervise(
     router: PluginRouter,
     send: impl FnMut(Input) -> bool + Send + 'static,
     changes: Arc<Notifications>,
-    armed: mpsc::Sender<()>,
+    armed: mpsc::Sender<Arc<crate::mcp::Hub>>,
 ) -> Result<(), HostError> {
     let session = Arc::new(Session::open(&paths)?);
     let mut host = PluginHost::with_router(router)?;
@@ -414,7 +421,7 @@ struct Batch {
 }
 
 impl Coordinator {
-    fn run(&mut self, armed: mpsc::Sender<()>) -> Result<(), HostError> {
+    fn run(&mut self, armed: mpsc::Sender<Arc<crate::mcp::Hub>>) -> Result<(), HostError> {
         let config = std::path::absolute(&self.paths.config_dir)?;
         self.paths.config_dir = config.clone();
         self.paths.state_dir = std::path::absolute(&self.paths.state_dir)?;
@@ -422,7 +429,7 @@ impl Coordinator {
         // 配置先布防；只有开发入口会在发现时再订阅源码目录。
         self.watches
             .update(&config, None, &self.deferred, &self.changes)?;
-        let _ = armed.send(());
+        let _ = armed.send(self.host.mcp());
         self.host
             .router
             .diagnostics

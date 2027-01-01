@@ -186,6 +186,7 @@ impl Worker {
         }
         native::install_loaders(lua, package, source_dir, native_dir, modules)?;
         let island = lua.create_table()?;
+        let mcp = crate::mcp::Mcp::install(lua, &island, &self.out)?;
         island.set("settings", settings_table(lua, &spec.settings)?)?;
         install_log(lua, &island, &self.state)?;
         let credentials = crate::Credentials::for_plugin(&spec).map_err(mlua::Error::external)?;
@@ -238,6 +239,7 @@ impl Worker {
             subs: &subs,
             http,
             services,
+            mcp,
             publications,
             handlers,
             positioning,
@@ -259,6 +261,7 @@ impl Worker {
                 Ok(()) => {
                     self.state.inbox.initialized();
                     self.out.services.ready(self.state.handle);
+                    self.out.mcp.ready(self.state.handle);
                     self.out.enable_commands(activity_prefix, &commands);
                 }
                 Err(e) => self.start_failed(&error_message(&e)),
@@ -335,6 +338,7 @@ struct Pump<'a> {
     subs: &'a Subscriptions,
     http: Rc<Http>,
     services: Rc<crate::services::Services>,
+    mcp: Rc<crate::mcp::Mcp>,
     publications: Publications,
     handlers: CommandHandlers,
     positioning: Rc<crate::positioning::Positioning>,
@@ -547,6 +551,19 @@ impl Pump<'_> {
                 self.emit("presentation", (&*id, p.map(|p| p.as_str())))
             }
             PluginEvent::Notifications => self.notifications(),
+            PluginEvent::Mcp => {
+                for id in self.mcp.pending() {
+                    if !self.worker.state.is_active()
+                        || self
+                            .worker
+                            .call(|| self.mcp.dispatch(self.lua, id))
+                            .is_break()
+                    {
+                        return Ok(Flow::Break(()));
+                    }
+                }
+                Flow::Continue(())
+            }
             PluginEvent::Services => {
                 for job in self.services.pending() {
                     if !self.worker.state.is_active()

@@ -94,6 +94,8 @@ pub enum PluginEvent {
     HttpReady,
     /// 服务目录及通信共用一次唤醒。业务载荷留在本宿主内，按代次取出。
     Services,
+    /// 外部请求及取消共用一次唤醒。每项均在领取时复核登记。
+    Mcp,
     PrefsOpen(PrefsSessionId),
     PrefsAction(PrefsSessionId, PrefsActionEvent),
     PrefsClose(PrefsSessionId),
@@ -140,6 +142,11 @@ pub struct PluginHost {
 }
 
 impl PluginHost {
+    /// 本宿主的 MCP 登记与调用。公开前还须由宿主核对逐项授权。
+    pub fn mcp(&self) -> Arc<crate::mcp::Hub> {
+        self.out.mcp.clone()
+    }
+
     pub fn new() -> Result<Self, HostError> {
         Self::with_router(PluginRouter::default())
     }
@@ -215,6 +222,7 @@ impl PluginHost {
             )?;
             diagnostics.launch_error(&spec.id, None);
             self.services.start(&spec, &state);
+            self.out.mcp.start(&spec, &state);
             let mut out = self.out.sender(state.clone(), self.services.clone());
             // 无头 PluginHost 只消费 HostCommand；全局注册随 Supervisor 的输入转发启用。
             out.commands = self.session.is_some();

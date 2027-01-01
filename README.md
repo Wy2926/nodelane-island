@@ -75,7 +75,9 @@ git clone https://github.com/Wy2926/nodelane-island-plugin.git ..\island-plugins
 教程假定宿主目录名为 `island`。如果使用默认克隆目录 `nodelane-island`，请将教程命令中的 `..\island` 换成 `..\nodelane-island`，并将插件仓库 `.luarc.json` 中的宿主 SDK 路径改为 `../nodelane-island/sdk/lua`。
 
 - [开发指南](https://github.com/Wy2926/nodelane-island-plugin/blob/main/docs/index.md) · [可运行示例](https://github.com/Wy2926/nodelane-island-plugin/blob/main/docs/examples/index.md) · [随包模块](https://github.com/Wy2926/nodelane-island-plugin/blob/main/docs/modules/index.md) · [打包与发布](docs/design/plugin-publishing.md#打包与发布)
-- [插件 API 参考](docs/plugin-api/index.md) · [插件协作](docs/plugin-api/services.md) · [主题与自定义 HLSL](docs/plugin-api/theme.md) · [HTTP 请求](docs/plugin-api/http.md) · [呈现模板](docs/plugin-api/views/presentation.md) · [偏好表单](docs/plugin-api/preferences/forms.md) · [Lua 声明](sdk/lua/island.d.lua) · [原生 ABI](sdk/include/island.h)
+- [插件 API 参考](docs/plugin-api/index.md) · [插件协作](docs/plugin-api/services.md) · [本机 MCP](docs/plugin-api/mcp.md) · [主题与自定义 HLSL](docs/plugin-api/theme.md) · [HTTP 请求](docs/plugin-api/http.md) · [呈现模板](docs/plugin-api/views/presentation.md) · [偏好表单](docs/plugin-api/preferences/forms.md) · [Lua 声明](sdk/lua/island.d.lua) · [原生 ABI](sdk/include/island.h)
+
+插件可通过 `island.mcp` 向本机 Agent 提供工具、文本资源和提示词。入口默认关闭。在「NodeLane Island 插件与偏好 → 本机 MCP」设置专用随机令牌、启用监听并逐项开放。默认地址为 `http://127.0.0.1:38421/mcp`，可手动更换端口。支持 Streamable HTTP 的客户端共用偏好页显示的地址，各自发送 Bearer 令牌。详见[接入和示例](docs/plugin-api/mcp.md)。
 
 仅 Debug 或启用 `dev-tools` 的构建支持 `island --dev-plugins DIR`。指定[开发目录](docs/plugin-api/runtime.md#开发目录)后，保存源码即可热重载。正式版使用 `island-cli.exe` 打包后导入。
 

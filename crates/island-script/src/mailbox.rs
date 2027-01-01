@@ -149,6 +149,7 @@ struct Incoming {
     transient_layout: Option<(u64, ActivityId, Size)>,
     positioning: Option<(u64, Arc<[island_core::stage::PositionTarget]>)>,
     services: Option<u64>,
+    mcp: Option<u64>,
     executing_preview: Weak<PreviewSlot>,
     closed: bool,
     selected: Option<Arc<PageSlot>>,
@@ -166,6 +167,7 @@ impl Incoming {
             && self.transient_layout.is_none()
             && self.positioning.is_none()
             && self.services.is_none()
+            && self.mcp.is_none()
     }
 
     fn forget_transient(&mut self, id: &ActivityId) -> bool {
@@ -296,12 +298,21 @@ impl Incoming {
                 PluginEvent::TransientEnded(id)
             });
         }
-        if self.services.is_some_and(|order| {
-            order < ordinary.min(edit).min(ended).min(layout)
-                && self.transient_expand.as_ref().is_none_or(|e| order < e.0)
-        }) {
+        let first = ordinary.min(edit).min(ended).min(layout).min(
+            self.transient_expand
+                .as_ref()
+                .map_or(self.next_order, |e| e.0),
+        );
+        if self
+            .services
+            .is_some_and(|order| order < first && order < self.mcp.unwrap_or(self.next_order))
+        {
             self.services = None;
             return Some(PluginEvent::Services);
+        }
+        if self.mcp.is_some_and(|order| order < first) {
+            self.mcp = None;
+            return Some(PluginEvent::Mcp);
         }
         if let Some((_, id)) = self
             .transient_expand
@@ -539,12 +550,17 @@ impl Inbox {
                 // 路由仍有效，迟到或重复的回执不入队，也不唤醒插件。
                 return true;
             }
-        } else if matches!(event, PluginEvent::Services) {
+        } else if matches!(event, PluginEvent::Services | PluginEvent::Mcp) {
             // 合并唤醒时保留首次排队的位置，持续来信不能把旧请求推到队尾。
-            if inbox.services.is_some() {
+            let slot = if matches!(event, PluginEvent::Services) {
+                &mut inbox.services
+            } else {
+                &mut inbox.mcp
+            };
+            if slot.is_some() {
                 return true;
             }
-            inbox.services = Some(order);
+            *slot = Some(order);
         } else if let PluginEvent::PositionContext(revision, context) = event {
             // 全桌面只保留一份快照，独立槽保证最后的解锁通知不会被普通事件挤掉。
             inbox.positioning = Some((revision, context));
@@ -685,6 +701,7 @@ impl Inbox {
         inbox.transient_layout = None;
         inbox.positioning = None;
         inbox.services = None;
+        inbox.mcp = None;
         if let Some(slot) = inbox.selected.take() {
             slot.publish(PrefsUpdate::Closed);
         }
@@ -722,6 +739,7 @@ impl Inbox {
         let inbox = self.pending.lock().expect("inbox lock");
         (inbox.queue.len()
             + usize::from(inbox.services.is_some())
+            + usize::from(inbox.mcp.is_some())
             + usize::from(inbox.positioning.is_some())
             + inbox.edits.len()
             + inbox.ended.len()
@@ -1072,6 +1090,7 @@ impl Outgoing {
 }
 
 pub(crate) struct Outbox {
+    pub(crate) mcp: Arc<crate::mcp::Hub>,
     queue: Mutex<Outgoing>,
     space: Condvar,
     ready: OwnedHandle,
@@ -1080,6 +1099,7 @@ pub(crate) struct Outbox {
 impl Outbox {
     pub fn new() -> windows::core::Result<Self> {
         Ok(Self {
+            mcp: Arc::default(),
             queue: Mutex::default(),
             space: Condvar::new(),
             ready: event(true)?,
@@ -1095,6 +1115,7 @@ impl Outbox {
             out: Arc::downgrade(self),
             state,
             services,
+            mcp: self.mcp.clone(),
             commands: false,
             retired: Arc::new(AtomicBool::new(false)),
         }
@@ -1226,6 +1247,7 @@ pub(crate) struct Sender {
     out: Weak<Outbox>,
     pub(crate) state: Arc<GenerationState>,
     pub(crate) services: Arc<crate::services::Hub>,
+    pub(crate) mcp: Arc<crate::mcp::Hub>,
     pub(crate) commands: bool,
     retired: Arc<AtomicBool>,
 }
@@ -1624,6 +1646,7 @@ impl Sender {
 
     pub(crate) fn transition<const N: usize>(&self, reason: Retirement, controls: [Input; N]) {
         // 控制消息可能需要等界面腾出空间。先关闭本代服务，禁止新请求趁交接进入。
+        self.mcp.retire(self.state.handle);
         self.services.retire(&self.state);
         let Some(out) = self.out.upgrade() else {
             self.state.stop();
@@ -1978,15 +2001,18 @@ mod tests {
     fn coalesced_wakes_survive_overflow_once() {
         let inbox = Inbox::new().unwrap();
         inbox.push(PluginEvent::Services);
+        inbox.push(PluginEvent::Mcp);
         for _ in 0..10 {
             inbox.push(PluginEvent::Notifications);
             inbox.push(PluginEvent::HttpReady);
             inbox.push(PluginEvent::Services);
+            inbox.push(PluginEvent::Mcp);
         }
         for i in 0..=CAPACITY {
             inbox.push(PluginEvent::Presentation(i.to_string().into(), None));
         }
         assert!(matches!(inbox.pop(), Some(PluginEvent::Services)));
+        assert!(matches!(inbox.pop(), Some(PluginEvent::Mcp)));
         assert!(matches!(inbox.pop(), Some(PluginEvent::Notifications)));
         assert!(matches!(inbox.pop(), Some(PluginEvent::HttpReady)));
         assert!(matches!(inbox.pop(), Some(PluginEvent::Presentation(..))));

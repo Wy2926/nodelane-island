@@ -483,6 +483,61 @@ mod tests {
     };
 
     #[test]
+    fn mcp_token_only_travels_to_the_host() -> io::Result<()> {
+        use island_core::prefs::window::{McpEdit, McpItem, McpStatus};
+
+        let token = "only-for-an-upstream-mcp-token-edit";
+        let key = "probe@source/current/contract";
+        let mut bytes = Vec::new();
+        let commands = vec![
+            Command::Mcp(McpEdit::Token(Some(token.into()))),
+            Command::Mcp(McpEdit::Grant(key.into(), true)),
+            Command::Mcp(McpEdit::Enable(true)),
+            Command::Mcp(McpEdit::Retry),
+            Command::Mcp(McpEdit::Port(41234)),
+            Command::Mcp(McpEdit::Token(None)),
+        ];
+        Output::default().send(&mut bytes, &Up::Batch(6, commands), MAX_COMMAND, false)?;
+        let Up::Batch(6, sent) = Up::read(&mut bytes.as_slice())? else {
+            panic!("MCP 设置未到达宿主")
+        };
+        assert!(matches!(sent.as_slice(), [
+            Command::Mcp(McpEdit::Token(Some(value))),
+            Command::Mcp(McpEdit::Grant(selection, true)),
+            Command::Mcp(McpEdit::Enable(true)),
+            Command::Mcp(McpEdit::Retry),
+            Command::Mcp(McpEdit::Port(41234)),
+            Command::Mcp(McpEdit::Token(None)),
+        ] if value == token && selection == key));
+        let mut snapshot = Snapshot::default();
+        snapshot.environment.mcp = Some(McpStatus {
+            enabled: true,
+            listening: true,
+            token_set: true,
+            port: 12345,
+            error: None,
+            items: Arc::from([McpItem {
+                plugin: "probe".into(),
+                label: "资源 · probe.current".into(),
+                description: "当前状态".into(),
+                key: key.into(),
+                granted: true,
+            }]),
+        });
+        bytes.clear();
+        Output::default().down(&mut bytes, &Down::Data(Box::new((6, snapshot))))?;
+        assert!(!bytes.windows(token.len()).any(|s| s == token.as_bytes()));
+        let Down::Data(data) = Inbox::default().down(&mut bytes.as_slice())? else {
+            panic!("未收到本机 MCP 快照")
+        };
+        let status = data.1.environment.mcp.unwrap();
+        assert!(status.listening && status.token_set && status.items[0].granted);
+        assert_eq!(status.items[0].key, key);
+        assert_eq!(status.port, 12345);
+        Ok(())
+    }
+
+    #[test]
     fn theme_and_font_choices_round_trip_in_commands_and_snapshots() -> io::Result<()> {
         use island_core::prefs::window::{FontChoice, ThemeChoice};
 

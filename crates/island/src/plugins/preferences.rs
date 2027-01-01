@@ -196,7 +196,7 @@ mod tests {
     use crate::plugins::tests::{isolated_installation, start_runtime};
     use island_core::{
         activity::HostCommand,
-        prefs::{ActionId, PrefsNode, PrefsUpdate, SettingValue},
+        prefs::{ActionId, PrefsNode, PrefsUpdate, SettingValue, window::McpEdit},
         stage::Input,
     };
     use island_script::{Credentials, PluginEvent, PrefsSession, Supervisor};
@@ -244,6 +244,219 @@ mod tests {
         let runtime = start_runtime(move |input| tx.send(input).is_ok())?;
         wait_activity(&rx, first)?;
         Ok((runtime.routes, runtime.writers, runtime.supervisor, rx))
+    }
+
+    #[test]
+    fn mcp_token_and_port_survive_restart_and_recover_from_conflicts() -> Result<()> {
+        use island_core::prefs::window::DEFAULT_MCP_PORT;
+        use std::net::{Ipv4Addr, TcpListener};
+
+        let Some(_) = isolated_installation()? else {
+            return Ok(());
+        };
+        struct Cleanup(Credentials);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                self.0.delete("token").unwrap();
+            }
+        }
+        let credentials = Cleanup(crate::plugins::tests::mcp_credentials()?);
+        let file = runtime_state::priorities_path()?.with_file_name("mcp.toml");
+        let first = "mcp-test-credential-for-isolated-user-a";
+        let second = "mcp-test-credential-for-isolated-user-b";
+        // 用系统分配的端口隔离测试，不占用本机用户的默认入口。
+        let available = || -> Result<u16> {
+            Ok(TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?
+                .local_addr()?
+                .port())
+        };
+        let port = {
+            let runtime = start_runtime(|_| true)?;
+            let mcp = runtime.writers.config.mcp().unwrap();
+            let initial = mcp.snapshot(&[]);
+            assert!(!initial.enabled && !initial.listening && !initial.token_set);
+            assert_eq!(initial.port, DEFAULT_MCP_PORT);
+            let edit = |command| mcp.edit(&runtime.routes, command);
+            assert!(edit(McpEdit::Port(0)).is_err());
+            assert_eq!(mcp.snapshot(&[]).port, DEFAULT_MCP_PORT);
+            let selected = available()?;
+            edit(McpEdit::Port(selected))?;
+            let configured = mcp.snapshot(&[]);
+            assert!(!configured.enabled && !configured.listening && configured.port == selected);
+            assert_eq!(
+                fs::read_to_string(&file)?.parse::<toml::Table>()?["port"].as_integer(),
+                Some(i64::from(selected))
+            );
+            let invalid = "invalid token";
+            let error = edit(McpEdit::Token(Some(invalid.into()))).unwrap_err();
+            assert!(!error.to_string().contains(invalid));
+            edit(McpEdit::Token(Some(first.into())))?;
+            assert!(!mcp.snapshot(&[]).listening);
+            edit(McpEdit::Enable(true))?;
+            let bound = mcp.snapshot(&[]);
+            assert!(
+                bound.listening && bound.port == selected,
+                "{:?}",
+                bound.error
+            );
+            let address = (Ipv4Addr::LOCALHOST, bound.port);
+            assert!(TcpListener::bind(address).is_err());
+            let probe = |token: &str| -> Result<String> {
+                use std::io::{Read, Write};
+                let mut socket = std::net::TcpStream::connect(address)?;
+                socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+                write!(
+                    socket,
+                    "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n",
+                    bound.port
+                )?;
+                let mut response = String::new();
+                socket.read_to_string(&mut response)?;
+                Ok(response)
+            };
+            assert!(probe(first)?.starts_with("HTTP/1.1 405"));
+            let busy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+            assert!(edit(McpEdit::Port(busy.local_addr()?.port())).is_err());
+            assert_eq!(mcp.snapshot(&[]).port, selected);
+            assert!(probe(first)?.starts_with("HTTP/1.1 405"));
+            edit(McpEdit::Token(Some(second.into())))?;
+            let rotated = mcp.snapshot(&[]);
+            assert!(rotated.listening, "{:?}", rotated.error);
+            assert!(probe(first)?.starts_with("HTTP/1.1 401"));
+            assert!(probe(second)?.starts_with("HTTP/1.1 405"));
+            assert_eq!(credentials.0.get("token")?.unwrap(), second.as_bytes());
+            let next = available()?;
+            let pinned = fs::File::options().read(true).share_mode(1).open(&file)?;
+            assert!(edit(McpEdit::Port(next)).is_err());
+            assert!(probe(second)?.starts_with("HTTP/1.1 405"));
+            drop(pinned);
+            edit(McpEdit::Port(next))?;
+            let changed = mcp.snapshot(&[]);
+            assert!(changed.listening && changed.port == next);
+            assert!(TcpListener::bind(address).is_ok());
+            assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, next)).is_err());
+            let data = fs::read_to_string(&file)?;
+            assert!(!data.contains(first) && !data.contains(second));
+            mcp.stop();
+            runtime.supervisor.shutdown()?;
+            next
+        };
+        let address = (Ipv4Addr::LOCALHOST, port);
+        let conflict = TcpListener::bind(address)?;
+        let runtime = start_runtime(|_| true)?;
+        let mcp = runtime.writers.config.mcp().unwrap();
+        let edit = |command| mcp.edit(&runtime.routes, command);
+        let blocked = mcp.snapshot(&[]);
+        assert!(blocked.enabled && blocked.token_set && !blocked.listening);
+        assert!(blocked.error.is_some() && blocked.port == port);
+        drop(conflict);
+        edit(McpEdit::Retry)?;
+        assert!(mcp.snapshot(&[]).listening && mcp.snapshot(&[]).port == port);
+        edit(McpEdit::Enable(false))?;
+        let _occupied = TcpListener::bind(address)?;
+        edit(McpEdit::Enable(true))?;
+        assert!(!mcp.snapshot(&[]).listening);
+        let replacement = available()?;
+        edit(McpEdit::Port(replacement))?;
+        let assigned = mcp.snapshot(&[]);
+        assert!(assigned.listening && assigned.port == replacement && assigned.error.is_none());
+        edit(McpEdit::Token(None))?;
+        assert!(!credentials.0.has("token")? && !mcp.snapshot(&[]).enabled);
+        let _free = TcpListener::bind((Ipv4Addr::LOCALHOST, assigned.port))?;
+        let data: toml::Table = fs::read_to_string(&file)?.parse()?;
+        assert_eq!(data["enabled"], false.into());
+        assert_eq!(data["port"].as_integer(), Some(i64::from(assigned.port)));
+        runtime.supervisor.shutdown()?;
+        Ok(())
+    }
+
+    #[test]
+    fn mcp_grants_follow_individual_declarations_and_origin_across_rescans() -> Result<()> {
+        let Some(dir) = isolated_installation()? else {
+            return Ok(());
+        };
+        let path = dir.join("plugins/probe.lua");
+        let source = entry(
+            "probe",
+            concat!(
+                "==MCP==\n",
+                "read = { kind='resource', description='读取状态', mimeType='text/plain' }\n",
+                "review = { kind='prompt', description='分析状态' }\n",
+                "==/MCP==\n",
+            ),
+        ) + "island.activity {id='ready'}";
+        fs::write(&path, &source)?;
+        let (routes, writers, supervisor, _rx) = start("ready")?;
+        let mcp = writers.config.mcp().unwrap();
+        let snapshot = || mcp.snapshot(&routes.diagnostics().plugins);
+        let grant = |key: &str, yes| mcp.edit(&routes, McpEdit::Grant(key.to_owned(), yes));
+        let (tx, rx) = mpsc::channel();
+        writers.config.on_scan(move || tx.send(()).unwrap());
+        let rescan = |source: &str| -> Result<()> {
+            crate::config_writer::update_file(&path, |_| Ok(Some(source.to_owned())))?;
+            rx.recv_timeout(Duration::from_secs(5))?;
+            writers.config.flush()?;
+            Ok(())
+        };
+        let initial = snapshot();
+        assert_eq!(initial.items.len(), 2);
+        assert!(!initial.items.iter().any(|item| item.granted));
+        let key = &initial.items[0].key;
+        let other = &initial.items[1].key;
+        grant(key, true)?;
+        assert!(snapshot().items[0].granted && !snapshot().items[1].granted);
+        grant(other, true)?;
+        let settings = runtime_state::priorities_path()?.with_file_name("mcp.toml");
+        let pinned = fs::File::options()
+            .read(true)
+            .share_mode(1)
+            .open(&settings)?;
+        assert!(grant(other, false).is_err());
+        assert!(!snapshot().items[1].granted && snapshot().error.is_some());
+        drop(pinned);
+        mcp.edit(&routes, McpEdit::Retry)?;
+        assert!(!fs::read_to_string(&settings)?.contains(other));
+        rescan(&source.replace("@version 1", "@version 2"))?;
+        assert!(snapshot().items[0].granted);
+        rescan(&source.replace("kind='resource'", "kind='invalid'"))?;
+        assert!(!routes.diagnostics().rejected.is_empty());
+        assert!(snapshot().items[0].granted);
+        grant(other, true)?;
+        rescan(&source.replace("读取状态", "读取其他内容"))?;
+        assert!(!snapshot().items[0].granted && snapshot().items[1].granted);
+        assert!(grant(key, true).is_err());
+        rescan(&source)?;
+        assert!(
+            !snapshot().items[0].granted,
+            "恢复旧声明不能恢复已清理的授权"
+        );
+        // 无关入口的持续报错不能让已删除插件在原路径重新出现时自动获权。
+        fs::write(
+            path.with_file_name("invalid.lua"),
+            "--[[\n==IslandPlugin==\ninvalid\n]]",
+        )?;
+        rx.recv_timeout(Duration::from_secs(5))?;
+        assert!(!routes.diagnostics().rejected.is_empty());
+        fs::remove_file(&path)?;
+        rx.recv_timeout(Duration::from_secs(5))?;
+        writers.config.flush()?;
+        assert!(snapshot().items.is_empty());
+        assert!(!fs::read_to_string(&settings)?.contains("probe@"));
+        rescan(&source)?;
+        assert!(!snapshot().items.iter().any(|item| item.granted));
+        grant(other, true)?;
+        fs::rename(&path, path.with_file_name("moved.lua"))?;
+        rx.recv_timeout(Duration::from_secs(5))?;
+        writers.config.flush()?;
+        let moved = snapshot();
+        assert_eq!(moved.items.len(), 2);
+        assert!(!moved.items.iter().any(|item| item.granted));
+        assert!(grant(other, true).is_err());
+        grant(&moved.items[0].key, true)?;
+        mcp.uninstall("probe")?;
+        assert!(!fs::read_to_string(&settings)?.contains("probe@"));
+        supervisor.shutdown()?;
+        Ok(())
     }
 
     #[test]

@@ -189,6 +189,12 @@ impl Window {
     fn dispatch(&mut self, command: Command) -> Result<()> {
         let runtime = &self.runtime;
         match command {
+            Command::Mcp(edit) => runtime
+                .writers
+                .config
+                .mcp()
+                .context("本机 MCP 入口尚未初始化")?
+                .edit(&runtime.routes, edit)?,
             Command::Store(action) => {
                 // 排空商店后不能再开始新的下载；取消或失败时立即恢复。
                 ensure!(

@@ -25,6 +25,9 @@
 - [curl-rust 的子模块](https://github.com/sagebind/curl-rust/tree/b4f5eeebb6e4746224fb73078aa4af47bc70dd84/curl-sys)与 [curl-8_22_0](https://github.com/curl/curl/releases/tag/curl-8_22_0) 同指 `01346829096c61b372692f6dc43ffa778c6caccd`。与[正式归档](https://curl.se/download/curl-8.22.0.tar.xz)比对，`lib/` 和 `include/` 下的 `.c`、`.h` 仅 `curlver.h` 的版本和日期不同：[发布脚本](https://github.com/curl/curl/blob/01346829096c61b372692f6dc43ffa778c6caccd/scripts/maketgz#L77-L103)把 `8.22.0-DEV`、`[unreleased]` 改为 `8.22.0`、`2026-09-02`。后续修复按 [8.22.0 公告](https://curl.se/docs/vuln-8.22.0.html)核对。
 - `libz-sys 1.1.33` 的绑定取 MIT。`.cargo/config.toml` 设置 `VCPKGRS_NO_ZLIB`，让 MSVC 静态编译包内 zlib 1.4；另取 `src/zlib/zlib.h` 的 Zlib 原文和 `trees.c` 的署名。脚本将 `curl-sys`、`libz-sys` 的发行特性纳入指纹，切换原生库时须复核。
 - `rusqlite 0.44.0` 和 `libsqlite3-sys 0.41.0` 使用包内 MIT 许可。`bundled` 静态编译 [SQLite 3.55.0](https://sqlite.org/copyright.html)，另取 `sqlite3/sqlite3.c` 的公有领域声明，原生库特性纳入指纹。
+- MCP 使用 Hyper 和 Tokio 处理本机 HTTP 请求。`subtle 2.6.1` 取 BSD-3-Clause，另列源码署名。`bytecount 0.6.9` 的双许可文件以点分隔，选用 `LICENSE.MIT`。
+- `jsonschema-graph`、`jsonschema-regex` 和 `jsonschema-value` 复用同提交 `32e898ffe0aaede9665fcc51f64b24627fc09f12` 的 `jsonschema 0.68.0` 包内 MIT 许可。`jsonschema` 与 `referencing` 内嵌的元模式另附 [JSON Schema 规范仓库的 BSD-3-Clause](https://github.com/json-schema-org/json-schema-spec/blob/main/LICENSE)。`jsonschema-value` 的 `unique.rs` 保留 [Sven Marnach 原答](https://stackoverflow.com/a/60884343)的署名、改编说明和 [CC BY-SA 4.0](https://stackoverflow.com/help/licensing) 链接。
+- `uuid-simd 0.8.0` 和 `vsimd 0.8.0` 取[同提交上游根 MIT 许可](https://github.com/Nugine/simd/blob/d74c030d9dc4f3cae02146d1f497ff62726ef09a/LICENSE)。`bit-set`、`bit-vec`、`num-bigint`、`num-integer`、`fancy-regex`、`fluent-uri` 和 `micromap` 另附源码署名或移植说明。`unicode-general-category` 的 Unicode 16.0 字符分类表沿用随包 Unicode 数据声明。
 
 脚本校验已审计输入的 SHA-256，缺件或变化会在写入前失败。先排除缓存不全和子模块版本错误；升级时复核变更包的许可、源码内声明、资源与源码交付要求，再更新脚本中的输入指纹。发行文件或内嵌资源变化也须复核，依赖图无法发现手工复制的文件。
 

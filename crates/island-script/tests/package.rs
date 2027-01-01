@@ -99,6 +99,51 @@ fn offline_services_survive_package_verification_and_extraction() {
 }
 
 #[test]
+fn mcp_contract_is_identical_in_single_file_and_signed_directory_plugins() {
+    let f = Fixture::new();
+    let source = SOURCE.replace(
+        "==/IslandPlugin==",
+        r#"==/IslandPlugin==
+==MCP==
+start = {kind='tool',description='开始',inputSchema='{"type":"object","required":["count"]}'}
+current = {kind='resource',description='状态',mimeType='application/json'}
+review = {kind='prompt',description='复盘'}
+==/MCP=="#,
+    );
+    let input = f.dir.join("plugins/demo.lua");
+    fs::write(&input, &source).unwrap();
+    let original = discover(&f.dir).unwrap().plugins.remove(0);
+    assert_eq!(original.mcp.len(), 3);
+    let bytes = pack(&input, &SEED, no_fetch).unwrap();
+    let verified = verify_package(&bytes).unwrap();
+    fs::rename(&input, f.dir.join("demo.lua")).unwrap();
+    let dest = f.dir.join("plugins/demo");
+    fs::create_dir(&dest).unwrap();
+    extract(&bytes, &verified, &dest).unwrap();
+    let installed = discover(&f.dir).unwrap().plugins.remove(0);
+    assert!(installed.directory_plugin);
+    assert_eq!(original.mcp.len(), installed.mcp.len());
+    for (a, b) in original.mcp.iter().zip(installed.mcp.iter()) {
+        assert_eq!(a.fingerprint(), b.fingerprint());
+        assert_eq!(a.descriptor("demo"), b.descriptor("demo"));
+    }
+    assert!(installed.mcp[0].validate_input(&json!({})).is_err());
+    assert_eq!(pack(&dest, &SEED, no_fetch).unwrap(), bytes);
+
+    let bad = source.replace(r#""type":"object""#, r#""type":"array""#);
+    fs::write(dest.join("init.lua"), &bad).unwrap();
+    assert!(matches!(
+        pack(&dest, &SEED, no_fetch),
+        Err(Error::Header(_))
+    ));
+    let (signed_bad, _) = signed(&zip(&[("init.lua", bad.as_bytes())]));
+    assert!(matches!(verify_package(&signed_bad), Err(Error::Header(_))));
+    let rejected = discover(&f.dir).unwrap().rejected.remove(0);
+    assert!(rejected.retains_source(&installed.source));
+    assert!(rejected.reason.contains("inputSchema"));
+}
+
+#[test]
 fn directory_metadata_assets_and_native_modules_round_trip() {
     let f = Fixture::new();
     let dir = f.dir.join("plugins/demo");

@@ -143,8 +143,19 @@ variants!(
     CompactWidth(id, value),
     EdgeMargin(value),
     SegmentGap(value),
-    Font(choice)
+    Font(choice),
+    Mcp(edit)
 );
+variants!(
+    McpEdit,
+    Enable(value),
+    Retry,
+    Port(value),
+    Token(value),
+    Grant(key, granted)
+);
+record!(McpStatus, enabled, listening, port, token_set, error, items);
+record!(McpItem, plugin, key, label, description, granted);
 variants!(Open, Config, Logs, State, Source(path), PluginDirectory(id));
 variants!(
     ChannelEdit,
@@ -208,7 +219,8 @@ record!(
     version,
     luajit,
     update,
-    pump_stats
+    pump_stats,
+    mcp
 );
 variants!(WindowMode, Fullscreen, Maximized);
 record!(

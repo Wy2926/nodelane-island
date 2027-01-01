@@ -50,6 +50,10 @@ Header 放在入口代码前的第一个块注释里。宿主在执行 Lua 前�
 - `@icon`：`ui.symbol` 语义名、单个 UTF-8 码位或插件内相对图片路径。使用 `<id>.store/icon.png` 时可直接复用随包商店图标：插件 ZIP 未携带该文件且包内提供已验签的 `store/icon.png` 时，宿主安装时补入同一路径，供 `ui.image_source` 使用；插件自带同名文件优先。
 - `@license`、`@source`：SPDX 许可表达式、HTTPS 仓库链接。
 
+## MCP
+
+在同一块注释中用可选的 `==MCP==` 和 `==/MCP==` 包裹 TOML 声明。工具、资源和提示词共用局部名。声明后还要在入口中登记，并由用户逐项开放。[完整示例和校验规则](mcp.md)适用于单文件和目录插件。
+
 ## Settings 和 Channel
 
 这两块可省略，内容使用 TOML。每个[设置项](preferences/index.md)需要 `type`、`label` 和 `default`。插件用 `island.settings.low` 读取生效值。

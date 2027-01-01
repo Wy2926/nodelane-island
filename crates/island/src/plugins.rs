@@ -246,6 +246,11 @@ impl<'a> Services<'a> {
                 Some(dir) => Supervisor::development(routes.clone(), dir, send.clone())?,
                 None => Supervisor::installed(routes.clone(), send.clone())?,
             };
+            // 宿主令牌独占凭据命名空间，开发路径或签名公钥都不会落入此前缀。
+            let credentials = island_script::Credentials::with_prefix("Island-host", "mcp")?;
+            writers
+                .config
+                .start_mcp(&supervisor, &routes, credentials)?;
             let store = store::Service::start(
                 &routes,
                 &writers.config,
@@ -406,6 +411,9 @@ impl<'a> Services<'a> {
         let runtime = self.runtime.and_then(|runtime| {
             let runtime =
                 Arc::into_inner(runtime).context("preference service is still running")?;
+            if let Some(mcp) = runtime.writers.config.mcp() {
+                mcp.stop();
+            }
             drop(runtime.player);
             drop(runtime.store);
             let stopped = runtime.supervisor.shutdown();
@@ -468,12 +476,20 @@ mod tests {
         Ok(None)
     }
 
+    pub(super) fn mcp_credentials() -> Result<island_script::Credentials> {
+        let namespace = format!("Island-test-{}", process::id());
+        Ok(island_script::Credentials::with_prefix(&namespace, "mcp")?)
+    }
+
     pub(super) fn start_runtime(
         send: impl FnMut(Input) -> bool + Send + 'static,
     ) -> Result<Runtime> {
         let (routes, writers) = preferences::connect(PluginRouter::default())?;
         let dir = tray::app_dir()?.join("plugins");
         let supervisor = Supervisor::development(routes.clone(), dir.clone(), send)?;
+        writers
+            .config
+            .start_mcp(&supervisor, &routes, mcp_credentials()?)?;
         Ok(Runtime {
             player: Default::default(),
             store: store::Service::start(
