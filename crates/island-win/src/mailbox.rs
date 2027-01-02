@@ -1,10 +1,13 @@
 use crate::keyboard::Statuses;
 use crate::{Error, HotkeyStatus};
-use island_core::{Hotkey, activity::HostCommand, hotkey::Bindings, stage::Input};
+use island_core::{
+    Hotkey, activity::HostCommand, hotkey::Bindings, prefs::window::NotificationAccess,
+    stage::Input,
+};
 use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     sync::{
-        Arc, Mutex, Weak,
+        Arc, Mutex, MutexGuard, Weak,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
@@ -33,6 +36,7 @@ pub(crate) enum Message {
     Font(Option<Arc<crate::font::UserFont>>),
     ReserveHotkey(Arc<str>, Hotkey, SyncSender<Result<HotkeyStatus, Error>>),
     FinishHotkeys(Option<Bindings>),
+    RequestNotificationAccess(crate::notification_access::Reply),
 }
 
 #[derive(Default)]
@@ -53,10 +57,15 @@ struct Wake {
     quitting: AtomicBool,
     hotkey: Mutex<HotkeyState>,
     displays: Mutex<DisplayState>,
+    notification_access: Mutex<NotificationAccess>,
     monitor_point: Arc<Mutex<(i32, i32)>>,
 }
 
 impl Wake {
+    fn access(&self) -> MutexGuard<'_, NotificationAccess> {
+        self.notification_access.lock().expect("通知权限")
+    }
+
     fn signal(&self) -> Result<(), Error> {
         // SAFETY: The shared event stays live for the duration of SetEvent.
         unsafe { SetEvent(HANDLE(self.event.as_raw_handle()))? };
@@ -65,6 +74,30 @@ impl Wake {
 }
 
 impl InputSender {
+    pub fn notification_access(&self) -> NotificationAccess {
+        self.wake.access().clone()
+    }
+
+    /// 授权属于宿主进程。偏好窗口关闭或重开都不会重复申请或丢失回执。
+    pub fn request_notification_access(
+        &self,
+        changed: impl Fn(bool) + Send + Sync + 'static,
+    ) -> Result<(), Error> {
+        let mut state = self.wake.access();
+        if matches!(*state, NotificationAccess::Requesting) {
+            return Ok(());
+        }
+        *state = NotificationAccess::Requesting;
+        drop(state);
+        let wake = self.wake.clone();
+        let reply = Arc::new(move |result, denied| {
+            *wake.access() = result;
+            changed(denied);
+        });
+        self.enqueue(Message::RequestNotificationAccess(reply))
+            .inspect_err(|_| *self.wake.access() = NotificationAccess::Idle)
+    }
+
     pub fn hotkey_status(&self) -> Arc<Statuses> {
         self.wake
             .hotkey
@@ -302,6 +335,7 @@ pub(crate) fn channel(
         ui: thread::current().id(),
         quitting: AtomicBool::new(false),
         hotkey: Mutex::default(),
+        notification_access: Mutex::default(),
         displays: Mutex::new(DisplayState {
             generation: 1,
             notify: None,

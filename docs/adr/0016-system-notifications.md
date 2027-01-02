@@ -4,6 +4,8 @@
 
 无包身份的普通 EXE 在 Windows 11 Build 28000 上即使 `GetAccessStatus` 为 `Allowed`，注册公开的 `NotificationChanged` 仍返回 `0x80070490`。实验后端按需解析私有 WNF 变化信号，仅用于唤醒，不轮询。仅生效的全应用订阅需要用 `GetNotificationsAsync(Toast)` 发现当前有通知的应用及显示名。通知中心为空时仍保持监听，全局基线建立后新出现的应用从第一条开始投递。全应用枚举失败不影响独立指定的来源，恢复后重建基线。
 
+仅在用户点击「关于」中的「申请并诊断」后，偏好进程才通知宿主，由 `island.exe` 的 UI 线程发起 [`RequestAccessAsync`](https://learn.microsoft.com/windows/apps/develop/notifications/app-notifications/notification-listener)，异步接收结果。诊断分别保留申请前后的 `GetAccessStatus`、请求结果或错误码。发现无权访问时立即清空待发内容，获准后唤醒现有订阅重新检查，恢复时只建基线。插件选择的来源和 Windows 的系统授权相互独立。
+
 授权后用 `GetHistoryWithId` 按分配结果逐来源读取，保留分组、标签和头像语义。整轮读取结束后才提交结果，路由变化时丢弃在途读取。微软仅保证[应用自身的历史](https://learn.microsoft.com/uwp/api/windows.ui.notifications.toastnotificationhistory.gethistory)，不能承诺任意来源或任意系统版本可用。缺失接口或读取失败时报告状态，不扩大读取范围。
 
 全应用开启时，单列开关关闭的来源以 `"*-应用ID"` 保存在同一数组，避免取消专属订阅或升级插件后重新接收。每次有效路由或排除条件变化都使在途读取失效。枚举与逐来源读取之间可能到达首条通知，因此交接也要覆盖上次枚举尚未发现的专属来源。

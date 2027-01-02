@@ -480,6 +480,13 @@ pub fn apply(s: &mut Snapshot, command: &Command) {
         }
         Command::ExpandOnHover(value) => s.environment.expand_on_hover = *value,
         Command::PumpStats(value) => s.environment.pump_stats = *value,
+        Command::RequestNotificationAccess => {
+            s.environment.notification_access =
+                island_core::prefs::window::NotificationAccess::Complete {
+                    summary: "Windows 已拒绝读取通知。请检查系统隐私设置。".into(),
+                    details: "GetAccessStatus (after) = Denied (2)".into(),
+                };
+        }
         Command::SoundEnabled(value) => s.environment.alert_sound.enabled = *value,
         Command::SoundVolume(value) => s.environment.alert_sound.volume = *value,
         Command::DefaultSound(value) => s.environment.alert_sound.default = value.clone(),

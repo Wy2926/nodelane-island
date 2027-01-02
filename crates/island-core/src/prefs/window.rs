@@ -293,6 +293,18 @@ pub enum McpEdit {
     Grant(String, bool),
 }
 
+/// 最近一次由用户发起的 Windows 通知读取授权，仅在本次宿主运行期间保留。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum NotificationAccess {
+    #[default]
+    Idle,
+    Requesting,
+    Complete {
+        summary: Arc<str>,
+        details: Arc<str>,
+    },
+}
+
 #[derive(Clone)]
 pub struct Environment {
     pub mcp: Option<McpStatus>,
@@ -319,6 +331,7 @@ pub struct Environment {
     pub captured_hotkey: Option<(u64, Hotkey)>,
     pub hotkey_error: Option<String>,
     pub notification_error: Option<String>,
+    pub notification_access: NotificationAccess,
     pub log_failed: bool,
     pub pump_stats: bool,
     pub version: String,
@@ -351,6 +364,7 @@ impl Default for Environment {
             captured_hotkey: None,
             hotkey_error: None,
             notification_error: None,
+            notification_access: NotificationAccess::Idle,
             log_failed: false,
             pump_stats: false,
             version: String::new(),
@@ -446,6 +460,7 @@ pub enum Command {
     OpenActivity(ActivityId),
     Enable(Arc<str>, bool),
     NotificationSource(u64, String, bool),
+    RequestNotificationAccess,
     Priorities(Vec<(Arc<str>, Option<u8>)>),
     Return(Vec<ActivityId>),
     Prune(Vec<ActivityId>),

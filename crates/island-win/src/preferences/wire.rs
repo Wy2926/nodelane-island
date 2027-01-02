@@ -588,7 +588,7 @@ mod tests {
     fn activation_targets_and_store_commands_round_trip() -> io::Result<()> {
         use island_core::prefs::{
             store::{Action, Item},
-            window::Target,
+            window::{NotificationAccess, Target},
         };
         let paths = vec![PathBuf::from(r"C:\插件\一.island"), "二.island".into()];
         let targets = [
@@ -630,6 +630,7 @@ mod tests {
                 clear_storage: true,
             }),
             Command::PumpStats(true),
+            Command::RequestNotificationAccess,
         ];
         out.send(&mut pipe, &Up::Batch(1, commands), MAX_COMMAND, false)?;
         let Up::Batch(1, commands) = Up::read(&mut pipe)? else {
@@ -642,11 +643,17 @@ mod tests {
             Command::Store(Action::ShowScreenshots(false)),
             Command::Store(Action::PluginAutoUpdate(id, true)),
             Command::Store(Action::Uninstall { id: removed, clear_storage: true }),
-            Command::PumpStats(true)
+            Command::PumpStats(true),
+            Command::RequestNotificationAccess
         ] if got == &tickets && p == &paths && local == &tickets && id == "probe" && removed == id));
 
         let mut snapshot = Snapshot::default();
         snapshot.environment.pump_stats = true;
+        let access = NotificationAccess::Complete {
+            summary: "已拒绝".into(),
+            details: "RequestAccessAsync = Denied (2)".into(),
+        };
+        snapshot.environment.notification_access = access.clone();
         Arc::make_mut(&mut snapshot.store).imports.push(Item {
             source: "一.island".into(),
             ticket: tickets[0].clone(),
@@ -657,6 +664,7 @@ mod tests {
             panic!()
         };
         assert!(data.1.environment.pump_stats);
+        assert_eq!(data.1.environment.notification_access, access);
         let imported = &data.1.store.imports[0];
         assert_eq!(imported.ticket, tickets[0]);
         assert_eq!(imported.source, "一.island");

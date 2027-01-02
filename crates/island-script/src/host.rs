@@ -137,7 +137,6 @@ pub struct PluginHost {
     pub(crate) router: PluginRouter,
     pub(crate) session: Option<Arc<crate::supervisor::Session>>,
     watchdog: Arc<Watchdog>,
-    pub(crate) notifications: Arc<crate::notifications::Hub>,
     pub(crate) services: Arc<crate::services::Hub>,
 }
 
@@ -159,7 +158,6 @@ impl PluginHost {
             router,
             session: None,
             watchdog: Watchdog::start()?,
-            notifications: Arc::default(),
             services: Arc::default(),
         })
     }
@@ -173,7 +171,9 @@ impl PluginHost {
         let mut host = Self::new()?;
         host.scan_complete(false);
         host.router.diagnostics.scanned(&mut discovery);
-        host.notifications.configure(discovery.notification_sources);
+        host.router
+            .notifications
+            .configure(discovery.notification_sources);
         for spec in discovery.plugins {
             // SAFETY: open's caller trusts every discovered plugin.
             unsafe { host.load(spec, None)? };
@@ -218,7 +218,7 @@ impl PluginHost {
                 &self.watchdog,
                 diagnostics.remember(&spec),
                 diagnostics.clone(),
-                self.notifications.clone(),
+                self.router.notifications.clone(),
             )?;
             diagnostics.launch_error(&spec.id, None);
             self.services.start(&spec, &state);
@@ -436,6 +436,7 @@ type PolicySource = dyn Fn(Option<&str>) -> Result<Option<String>, ConfigDiagnos
 #[derive(Clone, Default)]
 pub struct PluginRouter {
     routes: Arc<RwLock<HashMap<String, Route>>>,
+    pub(crate) notifications: Arc<crate::notifications::Hub>,
     pub(crate) diagnostics: Arc<crate::diagnostics::Diagnostics>,
     host_action_handler: HostActions,
     config_writer: ConfigWriter,
@@ -451,6 +452,12 @@ struct Route {
 }
 
 impl PluginRouter {
+    /// 授权回执不一定伴随通知中心变化。主动复核已有订阅，不重载插件。
+    pub fn notification_access_changed(&self, denied: bool) {
+        self.notifications.refresh(denied);
+        self.notify_diagnostics();
+    }
+
     /// 供所有路由副本共用；在 Island UI 或插件线程调用，只能投递打开请求。
     pub fn set_host_action_handler(
         &self,

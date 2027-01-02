@@ -2306,10 +2306,32 @@ fn shortcut_commands() {
 }
 
 #[test]
-#[ignore = "私有桌面核对开发者分段和关于直达"]
+#[ignore = "私有桌面核对通知授权（模拟回执）、开发者分段和关于直达"]
 fn about_developers() {
-    let (prefs, _rx) = window(Target::About);
+    let gate = Arc::default();
+    let (prefs, rx) = gated_window(Target::About, Arc::clone(&gate));
     shot(&prefs, "overview");
+    assert!(rx.try_recv().is_err());
+    let pending = gate.lock().unwrap();
+    let request = || {
+        click(&prefs, 1000., 639.);
+        drive(&prefs, |p, _, _| p.notification_serial)
+    };
+    let first = request();
+    assert_ne!(first, 0);
+    assert_eq!(request(), first, "等待回执时不能重复申请");
+    drop(pending);
+    receipt(&prefs, move |p, _| (p.received < first).then_some(first));
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(Command::RequestNotificationAccess)
+    ));
+    assert!(drive(&prefs, |p, _, _| matches!(
+        p.snapshot.environment.notification_access,
+        island_core::prefs::window::NotificationAccess::Complete { .. }
+    )));
+    shot(&prefs, "notification-access-complete");
+
     // 模拟上次请求失败，截图和分段切换不依赖外部网络。
     drive(&prefs, |p, _, _| p.developers.failed = true);
     click(&prefs, 1010., 48.);
@@ -2324,6 +2346,11 @@ fn about_developers() {
     prefs.open(Target::About).unwrap();
     settle(&prefs);
     assert!(!drive(&prefs, |p, _, _| p.developers.active));
+    drive(&prefs, |p, _, cx| {
+        p.scroll.set_offset(point(px(0.), px(-10000.)));
+        cx.notify();
+    });
+    shot(&prefs, "notification-access-compact-dark");
     prefs.shutdown().unwrap();
 }
 

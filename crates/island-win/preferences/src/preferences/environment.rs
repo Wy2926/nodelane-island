@@ -1212,6 +1212,46 @@ impl Panel {
             .child(category("启动", startup))
     }
 
+    fn notification_access(&self, cx: &Context<Self>) -> Div {
+        use island_core::prefs::window::NotificationAccess::*;
+        let access = if self.notification_serial > self.received {
+            &Requesting
+        } else {
+            &self.snapshot.environment.notification_access
+        };
+        let mut controls = row().flex_wrap();
+        let hint = match access {
+            Idle => "允许 Island 读取通知标题和内容。可在各插件设置中选择接收范围。",
+            Requesting => "正在等待 Windows 返回授权结果…",
+            Complete { summary, details } => {
+                let details = details.clone();
+                let copy = button("copy-notification-access", "复制诊断");
+                controls = controls.child(copy.on_click(cx.listener(move |p, _, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(details.to_string()));
+                    p.completed("已复制通知权限诊断".into(), cx);
+                })));
+                summary.as_ref()
+            }
+        };
+        let request = button("request-notification-access", "申请并诊断")
+            .disabled(matches!(access, Requesting))
+            .on_click(cx.listener(|p, e: &ClickEvent, _, cx| {
+                if e.click_count() <= 1
+                    && p.notification_serial <= p.received
+                    && let Some(serial) = p.post(Command::RequestNotificationAccess, cx)
+                {
+                    p.notification_serial = serial;
+                    cx.notify();
+                }
+            }));
+        setting(
+            self.colors,
+            "Windows 通知读取权限",
+            Some(hint),
+            controls.child(request),
+        )
+    }
+
     pub(super) fn about(&self, width: Pixels, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let c = self.colors;
         let compact = width < layout::DOCK_COMPACT_AT;
@@ -1255,7 +1295,12 @@ impl Panel {
         );
         let mut diagnostics = section(
             "诊断与文件",
-            group(c).child(tools).child(setting_divider(c)).child(stats),
+            group(c)
+                .child(tools)
+                .child(setting_divider(c))
+                .child(stats)
+                .child(setting_divider(c))
+                .child(self.notification_access(cx)),
         );
         if let Some(error) = &env.notification_error {
             diagnostics = diagnostics.child(info_bar(c, Severity::Warning, error.clone()));

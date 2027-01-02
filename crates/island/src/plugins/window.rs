@@ -231,6 +231,13 @@ impl Window {
             Command::NotificationSource(generation, source, enabled) => {
                 runtime.notification_source(generation, source, enabled)?;
             }
+            Command::RequestNotificationAccess => {
+                let routes = runtime.routes.clone();
+                let ui = &self.controls.ui;
+                ui.request_notification_access(move |lost| {
+                    routes.notification_access_changed(lost)
+                })?;
+            }
             Command::Priorities(changes) => runtime.priorities(changes)?,
             Command::Return(members) => {
                 // 点击后到执行前可能停用或卸载成员；Stage 另行防止归位刚合并的新组。
@@ -370,6 +377,7 @@ impl Backend for Window {
         }
         self.state.store = self.runtime.store.snapshot();
         self.state.environment.update = self.runtime.updates.snapshot();
+        self.state.environment.notification_access = self.controls.ui.notification_access();
         self.state.hidden = self.controls.paused();
         self.sync_selection();
         self.drain_previews();
