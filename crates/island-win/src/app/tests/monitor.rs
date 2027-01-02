@@ -227,11 +227,15 @@ impl TaskbarMenu {
         Ok(Self(cursor))
     }
 
-    fn click(&self, at: POINT, target: HWND, right: bool) -> Result<(), Error> {
+    fn hover(&self, at: POINT, target: HWND) -> Result<(), Error> {
         // SAFETY: 移动前确认坐标仍命中预期窗口，避免误点其他应用。
         assert_eq!(unsafe { GetAncestor(WindowFromPoint(at), GA_ROOT) }, target);
         // SAFETY: 只移动光标，退出夹具时恢复。
-        unsafe { SetCursorPos(at.x, at.y)? };
+        Ok(unsafe { SetCursorPos(at.x, at.y) }?)
+    }
+
+    fn click(&self, at: POINT, target: HWND, right: bool) -> Result<(), Error> {
+        self.hover(at, target)?;
         let mouse = |flags| INPUT {
             r#type: INPUT_MOUSE,
             Anonymous: INPUT_0 {
@@ -402,6 +406,10 @@ fn real_taskbar_click_dismissing_start_restores_the_docked_capsule() -> Result<(
         x: bar.left.end + (bar.bounds.bottom - y) / 2,
         y,
     };
+    let buttons = POINT {
+        x: (bar.left.end + bar.right.start) / 2,
+        y,
+    };
     let blank = POINT {
         x: bar.left.end - 4,
         y,
@@ -463,12 +471,24 @@ fn real_taskbar_click_dismissing_start_restores_the_docked_capsule() -> Result<(
     assert!(restored(&app), "先确认停靠后的胶囊可见且可点");
     wait_for_flush(d.hz);
     let before = crate::spike::desktop_gray(point)?;
+    // 仅检查最终命中会漏掉先退回工作区再原位恢复的闪动。记录每批消息后的槽位。
+    let slipped = Cell::new(false);
+    let observe = |app: &App| {
+        if app.stage.taskbar_slot().is_none() {
+            slipped.set(true);
+        }
+        false
+    };
+    for at in [buttons, start_button] {
+        menu.hover(at, tray)?;
+        run(&mut app, animation, &observe)?;
+    }
     menu.click(start_button, tray, false)?;
     // 只在消息到达时处理事件，给 Shell 一次动画时间，再采样实际桌面。
-    run(&mut app, animation, &|_| false)?;
+    run(&mut app, animation, &observe)?;
     assert!(start_open()?, "开始菜单未打开");
     menu.click(blank, tray, false)?;
-    run(&mut app, animation, &|_| false)?;
+    run(&mut app, animation, &observe)?;
     assert!(!start_open()?, "任务栏点击未关闭开始菜单");
     // 先记录结果，不能靠再次打开菜单或点工作区让本次检查通过。
     let recovered = restored(&app);
@@ -489,6 +509,7 @@ fn real_taskbar_click_dismissing_start_restores_the_docked_capsule() -> Result<(
     if band != desktop {
         reset(&mut app)?;
     }
+    assert!(!slipped.get(), "悬停或开关开始菜单期间胶囊曾退回工作区");
     assert!(recovered, "点击任务栏关闭开始菜单后胶囊未恢复");
     assert!(before.abs_diff(after) <= 1, "胶囊中心像素发生变化");
     assert!(app.stage.taskbar_slot().is_none());
