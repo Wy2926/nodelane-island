@@ -1341,6 +1341,42 @@ fn retrying_a_real_hotkey_conflict_swaps_the_binding_only_after_release() -> Res
 }
 
 #[test]
+fn taskbar_owner_exit_keeps_both_host_windows() -> Result<(), Error> {
+    desktop_fixture(
+        vec![],
+        |app, name| {
+            let source = win_events::Source::on_desktop(app.input_window.0, Some(name))?;
+            let mut now = Duration::ZERO;
+            settle(&mut app.stage, &mut now);
+            app.draw(false, now)?;
+            let windows = [app.render_window.0, app.input_window.0];
+            // SAFETY: 只读取私有桌面上夹具窗口的所有者和可见性。
+            let owners = || windows.map(|w| unsafe { GetWindow(w, GW_OWNER) }.ok());
+            taskbar::sync_owner(windows, source.window)?;
+            assert_eq!(owners(), [Some(source.window); 2]);
+            drop(source);
+            let (_tx, rx) = mailbox::channel(&app.monitor_point)?;
+            assert!(app.messages(&rx, Instant::now(), &mut |_| {})?);
+            assert_eq!(owners(), [None; 2]);
+            // SAFETY: 验证其他进程的所有者退出后，主窗仍存活并可见。
+            assert!(
+                windows
+                    .into_iter()
+                    .all(|w| unsafe { IsWindowVisible(w) }.as_bool())
+            );
+
+            let next = win_events::Source::on_desktop(app.input_window.0, Some(name))?;
+            taskbar::sync_owner(windows, next.window)?;
+            assert_eq!(owners(), [Some(next.window); 2]);
+            taskbar::sync_owner(windows, HWND::default())?;
+            assert_eq!(owners(), [None; 2]);
+            Ok(())
+        },
+        |_| {},
+    )
+}
+
+#[test]
 fn taskbar_reentry_and_external_reorders_restore_both_windows_below_popups() -> Result<(), Error> {
     desktop_fixture(
         vec![],

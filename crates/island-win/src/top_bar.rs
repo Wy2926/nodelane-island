@@ -24,7 +24,7 @@ const fn utf16<const N: usize>(ascii: &[u8; N]) -> [u16; N] {
 const SHELL_TRAY: [u16; 13] = utf16(b"Shell_TrayWnd");
 const SHELL_SECONDARY_TRAY: [u16; 22] = utf16(b"Shell_SecondaryTrayWnd");
 
-fn is_system_taskbar(hwnd: HWND) -> bool {
+pub(super) fn is_system_taskbar(hwnd: HWND) -> bool {
     let mut buf = [0u16; 32];
     // SAFETY: GetClassNameW only reads USER32's class table into our sized stack buffer.
     let len = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;

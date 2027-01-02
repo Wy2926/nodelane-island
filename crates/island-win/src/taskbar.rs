@@ -23,6 +23,7 @@ use windows::{
 };
 
 pub(super) const CHANGED: u32 = WM_APP + 21;
+pub(super) const ZBID_DESKTOP: u32 = 1;
 
 #[derive(Clone, PartialEq, Debug)]
 pub(super) struct Gaps {
@@ -38,7 +39,7 @@ impl Gaps {
         HWND(self.window as *mut _)
     }
 
-    pub fn can_reseat(&self, island: HWND) -> bool {
+    pub fn is_current(&self) -> bool {
         let hwnd = self.hwnd();
         let mut rect = RECT::default();
         // SAFETY: 只查 USER32 当前状态，丢弃已隐藏或移位的过期快照。
@@ -46,14 +47,53 @@ impl Gaps {
             IsWindowVisible(hwnd).as_bool()
                 && GetWindowRect(hwnd, &mut rect).is_ok()
                 && rect == self.bounds
-                && shares_topmost_band(island, hwnd)
         }
     }
 }
 
+fn owner(hwnd: HWND) -> HWND {
+    // SAFETY: 只查询本线程持有的顶层窗，没有所有者时返回空句柄。
+    unsafe { GetWindow(hwnd, GW_OWNER) }.unwrap_or_default()
+}
+
+fn set_owner(hwnd: HWND, tray: HWND) -> std::result::Result<(), crate::Error> {
+    // SAFETY: 只设置本线程 WS_POPUP 的所有者，不改任务栏或将窗口变成子窗。
+    unsafe {
+        SetLastError(ERROR_SUCCESS);
+        let previous = SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, tray.0 as isize);
+        if previous == 0 && GetLastError() != ERROR_SUCCESS {
+            return Err(windows::core::Error::from_thread().into());
+        }
+    }
+    // Shell 切层时可能拒绝变更，却没有设置 LastError。
+    if owner(hwnd) != tray {
+        return Err(crate::Error::Check("taskbar owner did not change"));
+    }
+    Ok(())
+}
+
+pub(super) fn sync_owner(windows: [HWND; 2], tray: HWND) -> std::result::Result<(), crate::Error> {
+    let [render_owner, input_owner] = windows.map(owner);
+    let [render, input] = windows;
+    if render_owner != tray {
+        set_owner(render, tray)?;
+    }
+    if input_owner != tray
+        && let Err(error) = set_owner(input, tray)
+    {
+        if render_owner != tray
+            && window_band(render) == Some(ZBID_DESKTOP)
+            && let Err(rollback) = set_owner(render, render_owner)
+        {
+            tracing::warn!(%rollback, "restoring render window owner failed");
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
 pub(super) fn shares_topmost_band(island: HWND, tray: HWND) -> bool {
-    // NetSpeedTray：全屏时任务栏会降到普通窗口层，开始菜单打开时则可能升入系统专用层。
-    // 两种情况都不能跟随，等待 Shell 自己的下一次重排。
+    // 仅在置顶且同层时补位，不强行跨越 Shell 的系统层。
     // SAFETY: 只读样式，失效的窗口返回 0。
     (unsafe { GetWindowLongPtrW(tray, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0 != 0)
         && window_band(tray)
@@ -61,7 +101,7 @@ pub(super) fn shares_topmost_band(island: HWND, tray: HWND) -> bool {
             .is_none_or(|(a, b)| a == b)
 }
 
-fn window_band(hwnd: HWND) -> Option<u32> {
+pub(super) fn window_band(hwnd: HWND) -> Option<u32> {
     type GetWindowBand = unsafe extern "system" fn(HWND, *mut u32) -> BOOL;
     // 非公开的只读查询，系统未导出时仍按公开的窗口样式与 Z 序判断。
     static QUERY: LazyLock<Option<GetWindowBand>> = LazyLock::new(|| {

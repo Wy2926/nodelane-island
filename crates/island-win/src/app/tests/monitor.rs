@@ -122,6 +122,7 @@ fn real_taskbar_drag_and_hit_regions() -> Result<(), Error> {
     let d = app.display;
     let desktop = Desktop::load(app.target, d, app.scale)?;
     app.apply_layout(app.target, d, Some(desktop), Duration::ZERO)?;
+    app.foreground = Some(foreground::Watcher::start()?);
     app.taskbar = Some(taskbar::Watcher::start(app.render_window.0)?);
     let (_sender, receiver) = mailbox::channel(&app.monitor_point)?;
     let start = Instant::now();
@@ -142,8 +143,12 @@ fn real_taskbar_drag_and_hit_regions() -> Result<(), Error> {
     let mut frames = Vec::new();
     let timer = |app: &App| {
         let frame = app.stage.frame();
-        let b = frame.blobs.iter().find(|b| b.owner.is_some()).unwrap();
-        (d.screen(b.contour.center), b.taskbar_slot)
+        let b = frame
+            .blobs
+            .iter()
+            .find(|b| matches!(b.owner, Some(Owner::Activity(_))))
+            .unwrap();
+        (d.screen(b.contour.center), b.taskbar_slot, b.contour.rect())
     };
     for (name, x, y, detached) in [
         ("before", center, d.work.bottom - 20, false),
@@ -170,12 +175,13 @@ fn real_taskbar_drag_and_hit_regions() -> Result<(), Error> {
         app.messages(&receiver, start, &mut |_| {})?;
         settle(&mut app.stage, &mut now);
         app.draw(false, now)?;
-        let (point, slot) = timer(&app);
+        let (point, slot, rect) = timer(&app);
         println!(
             "{name}: {point:?}, slot={slot:?}, clock={}",
             app.needs_clock()
         );
         assert_eq!(point.y >= d.work.bottom, y == mid);
+        assert_eq!(slot.is_some(), y == mid);
         assert_eq!(app.stage.taskbar_slot().is_some(), !detached && y == mid);
         if y == mid {
             assert_eq!(point.x < center, x < center);
@@ -185,7 +191,22 @@ fn real_taskbar_drag_and_hit_regions() -> Result<(), Error> {
             app.input_window.visible(false);
             assert!(hit && !outside);
         }
-        let pixels = check_widths(&app, &[(point, (168. * d.scale).round() as usize)])?;
+        let tray = app
+            .gaps
+            .iter()
+            .find(|g| g.bounds == d.taskbar_bounds())
+            .unwrap()
+            .hwnd();
+        for window in [&app.render_window, &app.input_window] {
+            // SAFETY: 只查询夹具顶层窗口的所有者。
+            assert_eq!(
+                unsafe { GetWindow(window.0, GW_OWNER) }.ok(),
+                slot.map(|_| tray)
+            );
+        }
+        // Dock 还包含常驻的更多入口。只统计完全不透明的像素，命中区可多出两侧边缘。
+        let width = ((rect.right() * d.scale).floor() - (rect.x * d.scale).ceil()) as usize;
+        let pixels = check_scanlines(&app, [(point, width, width..=width + 2)])?;
         if export.is_some() {
             frames.push((name, pixels));
         }
@@ -199,14 +220,18 @@ fn real_taskbar_drag_and_hit_regions() -> Result<(), Error> {
 struct TaskbarMenu(POINT);
 
 impl TaskbarMenu {
-    fn open(at: POINT) -> Result<Self, Error> {
+    fn new() -> Result<Self, Error> {
         let mut cursor = POINT::default();
-        // SAFETY: 只读写光标位置；失败时没有注入输入。
-        unsafe {
-            GetCursorPos(&mut cursor)?;
-            SetCursorPos(at.x, at.y)?;
-        }
-        let menu = Self(cursor);
+        // SAFETY: 只读取光标位置。
+        unsafe { GetCursorPos(&mut cursor)? };
+        Ok(Self(cursor))
+    }
+
+    fn click(&self, at: POINT, target: HWND, right: bool) -> Result<(), Error> {
+        // SAFETY: 移动前确认坐标仍命中预期窗口，避免误点其他应用。
+        assert_eq!(unsafe { GetAncestor(WindowFromPoint(at), GA_ROOT) }, target);
+        // SAFETY: 只移动光标，退出夹具时恢复。
+        unsafe { SetCursorPos(at.x, at.y)? };
         let mouse = |flags| INPUT {
             r#type: INPUT_MOUSE,
             Anonymous: INPUT_0 {
@@ -216,10 +241,15 @@ impl TaskbarMenu {
                 },
             },
         };
-        if send_input(&[mouse(MOUSEEVENTF_RIGHTDOWN), mouse(MOUSEEVENTF_RIGHTUP)]) != 2 {
+        let (down, up) = if right {
+            (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
+        } else {
+            (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
+        };
+        if send_input(&[mouse(down), mouse(up)]) != 2 {
             return Err(Error::Check("USER32 did not insert the taskbar click"));
         }
-        Ok(menu)
+        Ok(())
     }
 
     fn visible() -> bool {
@@ -296,10 +326,15 @@ fn real_taskbar_menu_leaves_the_docked_capsule_in_its_slot() -> Result<(), Error
         .unwrap();
     let moved = |app: &App| app.stage.taskbar_slot() != slot;
     assert!(!TaskbarMenu::visible(), "先关闭已打开的系统菜单");
-    let menu = TaskbarMenu::open(POINT {
-        x: bar.right.start + 4,
-        y: (bar.bounds.top + bar.bounds.bottom) / 2,
-    })?;
+    let menu = TaskbarMenu::new()?;
+    menu.click(
+        POINT {
+            x: bar.right.start + 4,
+            y: (bar.bounds.top + bar.bounds.bottom) / 2,
+        },
+        bar.hwnd(),
+        true,
+    )?;
     run(&mut app, Duration::from_secs(3), &|app| {
         moved(app) || TaskbarMenu::visible()
     })?;
@@ -316,6 +351,155 @@ fn real_taskbar_menu_leaves_the_docked_capsule_in_its_slot() -> Result<(), Error
     assert!(!moved(&app) && !TaskbarMenu::visible());
     app.taskbar.as_ref().unwrap().refresh();
     assert!(!run(&mut app, Duration::from_secs(1), &moved)?);
+    Ok(())
+}
+
+#[test]
+#[ignore = "会移动鼠标并点击开始按钮和任务栏空白处，需要 Windows 11 主屏底部任务栏左侧至少 184 DIP 空隙"]
+fn real_taskbar_click_dismissing_start_restores_the_docked_capsule() -> Result<(), Error> {
+    let _desktop = init_desktop()?;
+    let mut app = App::new(false)?;
+    let d = app.display;
+    let desktop = Desktop::load(app.target, d, app.scale)?;
+    app.apply_layout(app.target, d, Some(desktop), Duration::ZERO)?;
+    app.stage.handle(timer_activity(), Duration::ZERO);
+    app.stage.handle(
+        Input::DockPosition(island_core::DockPosition::TaskbarLeft),
+        Duration::ZERO,
+    );
+    app.foreground = Some(foreground::Watcher::start()?);
+    app.taskbar = Some(taskbar::Watcher::start(app.render_window.0)?);
+    let (_sender, receiver) = mailbox::channel(&app.monitor_point)?;
+    let start = Instant::now();
+    let run = |app: &mut App, time: Duration, done: &dyn Fn(&App) -> bool| {
+        let end = Instant::now() + time;
+        while !done(app) && Instant::now() < end {
+            wait(
+                receiver.event(),
+                Some(end.saturating_duration_since(Instant::now())),
+            )?;
+            assert!(app.messages(&receiver, start, &mut |_| {})?);
+        }
+        Ok::<_, Error>(done(app))
+    };
+    assert!(run(&mut app, Duration::from_secs(8), &|app| app
+        .stage
+        .taskbar_slot()
+        .is_some())?);
+    let mut now = start.elapsed();
+    settle(&mut app.stage, &mut now);
+    app.draw(false, now)?;
+    let slot = app.stage.taskbar_slot().unwrap();
+    let point = d.screen(app.stage.frame().blobs[0].contour.center);
+    let bar = app
+        .gaps
+        .iter()
+        .find(|g| g.bounds == d.taskbar_bounds())
+        .unwrap();
+    let tray = bar.hwnd();
+    let y = (bar.bounds.top + bar.bounds.bottom) / 2;
+    let start_button = POINT {
+        x: bar.left.end + (bar.bounds.bottom - y) / 2,
+        y,
+    };
+    let blank = POINT {
+        x: bar.left.end - 4,
+        y,
+    };
+    let windows = [app.render_window.0, app.input_window.0];
+    let restored = |app: &App| {
+        app.stage.taskbar_slot() == Some(slot)
+            && app.input_at(point)
+            && windows.iter().all(|&w| {
+                // SAFETY: 只读两个测试窗口的可见性和实际 Z 序。
+                unsafe { IsWindowVisible(w) }.as_bool()
+                    && taskbar::window_band(w) == taskbar::window_band(tray)
+                    && !windows_above(w).any(|h| h == tray)
+            })
+    };
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+    // SAFETY: 在夹具 STA 内创建和使用 Shell 的可见性接口，不依赖前台进程名。
+    let launcher: Shell::IAppVisibility =
+        unsafe { CoCreateInstance(&Shell::AppVisibility, None, CLSCTX_INPROC_SERVER)? };
+    // SAFETY: 接口由当前线程持有。
+    let start_open = || unsafe { launcher.IsLauncherVisible() }.map(|v| v.as_bool());
+    assert!(!start_open()?, "先关闭开始菜单");
+    let menu = TaskbarMenu::new()?;
+    let desktop = Some(taskbar::ZBID_DESKTOP);
+    let animation = Duration::from_secs(1);
+    let reset = |app: &mut App| -> Result<(), Error> {
+        // 再次打开开始菜单，点击可激活的夹具窗口将任务栏恢复到桌面层，避免点击用户应用。
+        menu.click(start_button, tray, false)?;
+        run(app, animation, &|_| false)?;
+        let p = POINT {
+            x: d.work.left + 80,
+            y: d.work.top + 90,
+        };
+        // SAFETY: 在本线程创建并持有独立的顶层按钮，测试结束自动销毁。
+        let target = Window(unsafe {
+            CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                w!("BUTTON"),
+                w!("Island test"),
+                WS_POPUP,
+                p.x - 40,
+                p.y - 40,
+                80,
+                80,
+                None,
+                None,
+                None,
+                None,
+            )?
+        });
+        target.show()?;
+        menu.click(p, target.0, false)?;
+        run(app, animation, &|_| false)?;
+        Ok(())
+    };
+    if taskbar::window_band(tray) != desktop {
+        reset(&mut app)?;
+    }
+    assert!(restored(&app), "先确认停靠后的胶囊可见且可点");
+    wait_for_flush(d.hz);
+    let before = crate::spike::desktop_gray(point)?;
+    menu.click(start_button, tray, false)?;
+    // 只在消息到达时处理事件，给 Shell 一次动画时间，再采样实际桌面。
+    run(&mut app, animation, &|_| false)?;
+    assert!(start_open()?, "开始菜单未打开");
+    menu.click(blank, tray, false)?;
+    run(&mut app, animation, &|_| false)?;
+    assert!(!start_open()?, "任务栏点击未关闭开始菜单");
+    // 先记录结果，不能靠再次打开菜单或点工作区让本次检查通过。
+    let recovered = restored(&app);
+    let after = crate::spike::desktop_gray(point)?;
+    let band = taskbar::window_band(tray);
+    println!(
+        "taskbar={band:?}, windows={:?}, center={before} -> {after}, recovered={recovered}",
+        windows.map(taskbar::window_band)
+    );
+
+    // 离开任务栏后，若 Shell 仍在系统层，需要等它自己降层再解绑。
+    app.stage.handle(
+        Input::DockPosition(island_core::DockPosition::TopCenter),
+        now,
+    );
+    settle(&mut app.stage, &mut now);
+    app.draw(false, now)?;
+    if band != desktop {
+        reset(&mut app)?;
+    }
+    assert!(recovered, "点击任务栏关闭开始菜单后胶囊未恢复");
+    assert!(before.abs_diff(after) <= 1, "胶囊中心像素发生变化");
+    assert!(app.stage.taskbar_slot().is_none());
+    assert_eq!(taskbar::window_band(tray), desktop);
+    assert_eq!(windows.map(taskbar::window_band), [desktop; 2]);
+    // SAFETY: 只查询夹具顶层窗的所有者。
+    assert!(
+        windows
+            .iter()
+            .all(|&w| unsafe { GetWindow(w, GW_OWNER) }.is_err())
+    );
     Ok(())
 }
 

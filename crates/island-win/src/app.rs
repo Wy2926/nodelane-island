@@ -547,19 +547,34 @@ impl App {
                 && d.taskbar(gap)
                     .is_some_and(|bar| slots.clone().any(|p| bar.bounds.contains(p.x, p.y)))
         };
+        let windows = [self.render_window.0, self.input_window.0];
         let changed = watcher.track_taskbars(
-            [self.render_window.0, self.input_window.0],
+            windows,
             self.gaps
                 .iter()
                 .map(|g| if occupied(g) { g.window } else { 0 }),
         );
-        if !visible || !changed && !desktop_changed {
+        if !changed && !desktop_changed {
+            return;
+        }
+        // 主窗跨屏共用一对 HWND。实测快照中主任务栏在前，其余屏继续按 Z 序补位。
+        let tray = self
+            .gaps
+            .iter()
+            .find(|g| occupied(g) && g.is_current() && top_bar::is_system_taskbar(g.hwnd()))
+            .map(taskbar::Gaps::hwnd)
+            .unwrap_or_default();
+        if let Err(error) = watcher.sync_taskbar_owner(windows, tray) {
+            tracing::warn!(%error, "updating taskbar owner failed");
+        }
+        if !visible {
             return;
         }
         for gap in self.gaps.iter().filter(|g| occupied(g)) {
             let tray = gap.hwnd();
             if !self.visible_windows().any(|w| w.below(tray))
-                || !gap.can_reseat(self.render_window.0)
+                || !gap.is_current()
+                || !taskbar::shares_topmost_band(self.render_window.0, tray)
             {
                 continue;
             }

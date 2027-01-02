@@ -3,6 +3,7 @@ use crate::{
     Error,
     monitor::external_window,
     native::{Window, windows_above},
+    taskbar::{self, ZBID_DESKTOP, window_band},
 };
 use island_core::stage::{Foreground as Context, HidePolicy, WindowMode};
 use std::{
@@ -37,16 +38,22 @@ pub(super) const TASKBAR_ORDER: u32 = WM_APP + 24;
 struct Docked {
     windows: [usize; 2],
     bars: Vec<usize>,
+    waiting_for_desktop: Option<usize>,
 }
 
 impl Docked {
-    fn covered(&self) -> bool {
+    fn needs_sync(&self) -> bool {
+        if self
+            .waiting_for_desktop
+            .is_some_and(|h| window_band(HWND(h as *mut _)) == Some(ZBID_DESKTOP))
+        {
+            return true;
+        }
         self.bars.iter().any(|&h| h != 0)
             && self.windows.iter().any(|&w| {
                 let window = HWND(w as *mut _);
                 windows_above(window).any(|h| {
-                    self.bars.contains(&(h.0 as usize))
-                        && crate::taskbar::shares_topmost_band(window, h)
+                    self.bars.contains(&(h.0 as usize)) && taskbar::shares_topmost_band(window, h)
                 })
             })
     }
@@ -307,7 +314,7 @@ unsafe extern "system" fn win_event(
                     .docked
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .covered()
+                    .needs_sync()
             {
                 state.reorder_pending.store(true, Ordering::Release);
                 // SAFETY: 接收窗存活至监听线程退出，UI 在处理消息时复核实时 Z 序。
@@ -567,6 +574,38 @@ impl Watcher {
         docked.windows = windows.map(|h| h.0 as usize);
         docked.bars.clone_from(&self.taskbars);
         true
+    }
+
+    pub fn sync_taskbar_owner(&self, windows: [HWND; 2], tray: HWND) -> Result<(), Error> {
+        // 在系统层查询 GW_OWNER 可能返回空，直接解绑还会把岛窗留在该层。
+        // 在同一把锁下检查并登记等待，最后一个槽位清空后也能收到回到桌面层的重排。
+        let deferred = || {
+            let mut docked = self.hooks.docked.lock().unwrap_or_else(|e| e.into_inner());
+            docked.waiting_for_desktop = None;
+            for hwnd in windows
+                .into_iter()
+                .chain([tray])
+                .filter(|h| !h.is_invalid())
+            {
+                match window_band(hwnd) {
+                    Some(ZBID_DESKTOP) => {}
+                    Some(_) => {
+                        docked.waiting_for_desktop = Some(hwnd.0 as usize);
+                        return true;
+                    }
+                    None => return true,
+                }
+            }
+            false
+        };
+        if !deferred()
+            && let Err(error) = taskbar::sync_owner(windows, tray)
+        {
+            // 两次写入之间也可能切层。
+            deferred();
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub fn taskbar_reordered(&self, msg: &MSG) -> bool {

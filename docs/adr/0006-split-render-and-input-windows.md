@@ -4,7 +4,11 @@ Phase 0 采用方案 A。渲染窗口使用 `WS_EX_NOREDIRECTIONBITMAP | WS_EX_L
 
 **任务栏上的 Z 序**。渲染窗首次显示前设置 `NonRudeHWND`，避免 Shell 将跨屏透明窗口判作全屏应用并抑制通知。所有显示器共用一对顶层窗口，不能将其裁进单条任务栏，也不能同时指定多个所有者。
 
-采用 [taskbar-monitor 的桌面重排监听](https://github.com/kieusonlam/taskbar-monitor/blob/e540ca1503c6f8cf6d845a14ad8360880537eb18/src/main.rs#L58-L67)和[相邻插层](https://github.com/kieusonlam/taskbar-monitor/blob/e540ca1503c6f8cf6d845a14ad8360880537eb18/src/overlay.rs#L336-L380)，参照 [NetSpeedTray 的事件过滤](https://github.com/erez-c137/NetSpeedTray/blob/332ae3b57b44320564407e835d3ba524fc418a30/src/netspeedtray/core/system_events.py#L261-L278)和[系统层礼让](https://github.com/erez-c137/NetSpeedTray/blob/332ae3b57b44320564407e835d3ba524fc418a30/src/netspeedtray/core/position_manager.py#L2261-L2288)：忽略自身改序，只在占用空隙的任务栏遮挡岛窗时，插回该任务栏正上方。任务栏失去置顶或与岛窗分属不同 Z-band 时让出，等下次重排。`GetWindowBand` 仅动态查询，不可用时按窗口样式和实际顺序判断。不推断触发手势，也不定时重置置顶。
+Windows 11 打开开始菜单时会将任务栏移入系统层。点击任务栏空白处关闭菜单后，任务栏可能仍留在该层，普通桌面窗口无法单靠重排恢复。Dock 或 Detached Blob 占用实测空隙时，用 [GWLP_HWNDPARENT](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowlongptrw) 将任务栏设为渲染窗和输入窗的所有者，让 Shell 同步调整两窗层级。多屏同时占用时优先主任务栏，其次取第一条仍有效的任务栏。Transient 保持独立。
+
+跨进程所有权会[关联输入队列](https://devblogs.microsoft.com/oldnewthing/20130412-00/?p=4683)，所以只在实际停靠期间关联。最后一个胶囊离开或隐藏时解除关联。系统层可能读不到所有者，此时直接解除会让窗口留在系统层。只有双方都处于桌面层才变更所有者，切层期间由既有的桌面重排事件在降层后复核。宿主不修改任务栏窗口或系统层级。
+
+采用 [taskbar-monitor 的桌面重排监听](https://github.com/kieusonlam/taskbar-monitor/blob/e540ca1503c6f8cf6d845a14ad8360880537eb18/src/main.rs#L58-L67)和[相邻插层](https://github.com/kieusonlam/taskbar-monitor/blob/e540ca1503c6f8cf6d845a14ad8360880537eb18/src/overlay.rs#L336-L380)，参照 [NetSpeedTray 的事件过滤](https://github.com/erez-c137/NetSpeedTray/blob/332ae3b57b44320564407e835d3ba524fc418a30/src/netspeedtray/core/system_events.py#L261-L278)和[系统层礼让](https://github.com/erez-c137/NetSpeedTray/blob/332ae3b57b44320564407e835d3ba524fc418a30/src/netspeedtray/core/position_manager.py#L2261-L2288)。只在占用空隙的任务栏与岛窗同层、置顶且发生遮挡时，插回该任务栏正上方。动态查询 `GetWindowBand` 不可用时，仅按窗口样式与实际顺序补位。不推断触发手势，也不定时重置置顶。
 
 矩形输入窗会截获端帽外角的点击。方案 A 用 `ExtCreateRegion` 和 `SetWindowRgn` 安装 SDF 内部的像素行，按物理像素中心取样。core 用同一 `L_n` 场的 `d ≤ 0` 判定悬停、按下和松开。输入窗的窗口矩形本身只包住当帧所有可交互像素行的外接矩形，并随展开、拖动、收起和任务栏空隙变化收紧；逻辑坐标仍以工作区为基准。部分截图工具按窗口矩形而非 `HRGN` 识别窗口，若输入窗保留整个工作区大小，即使像素全部点击穿透也会被当成整屏窗口。
 
