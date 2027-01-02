@@ -9,6 +9,7 @@ mod mailbox;
 mod monitor;
 pub mod named_objects;
 mod native;
+mod notification_access;
 mod notification_icon;
 pub mod preferences;
 #[cfg(any(test, debug_assertions, feature = "dev-tools"))]

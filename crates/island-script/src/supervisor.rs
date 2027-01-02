@@ -574,7 +574,7 @@ impl Coordinator {
             Err(error) => {
                 tracing::warn!(error = %error.reason, "keeping last plugin configuration");
                 // 配置无效时不能沿用可能已被用户撤销的通知授权。
-                self.host.notifications.configure(None);
+                self.host.router.notifications.configure(None);
                 self.host.router.report_config_error(error);
                 self.host.scan_complete(true);
                 self.update_hotkey(None, false);
@@ -648,6 +648,7 @@ impl Coordinator {
         self.host.out.select_theme(&found.theme);
         self.host.router.diagnostics.scanned(&mut found);
         self.host
+            .router
             .notifications
             .configure(found.notification_sources);
         let mut candidate = None;

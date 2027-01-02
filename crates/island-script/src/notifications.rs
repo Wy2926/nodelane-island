@@ -392,6 +392,21 @@ impl Hub {
         if !changed && !exclusions_changed {
             return;
         }
+        self.wake(r);
+    }
+
+    pub fn refresh(self: &Arc<Self>, denied: bool) {
+        let mut r = self.0.lock().expect("通知订阅");
+        if denied {
+            // 立即阻止在途扫描和待发批次交出内容，不依赖下一次系统变化信号。
+            r.revision += 1;
+            r.invalidate("denied");
+        } else if !r.feeds.is_empty() {
+            self.wake(&mut r);
+        }
+    }
+
+    fn wake(self: &Arc<Self>, r: &mut Registry) {
         r.revision += 1;
         if let Some(wake) = &r.wake {
             let _ = wake.try_send(());

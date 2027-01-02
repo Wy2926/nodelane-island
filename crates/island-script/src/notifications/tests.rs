@@ -547,6 +547,35 @@ fn system_denial_discards_pending_content_across_sources_but_read_errors_are_loc
 }
 
 #[test]
+fn access_change_discards_inflight_and_pending_content_then_recovers_without_replay() {
+    let hub = routed();
+    let (tx, wake) = mpsc::sync_channel(1);
+    hub.0.lock().unwrap().wake = Some(tx);
+    hub.scan(|_, _| Ok(Items::new()));
+    hub.scan(|s, _| Ok(message(s, "pending")));
+    let (_, pending) = hub.pending(EXACT).unwrap();
+    hub.scan(|s, _| {
+        hub.refresh(true);
+        Ok(message(s, "stale"))
+    });
+    assert!(!hub.accept(EXACT, pending));
+    assert_eq!(hub.take(EXACT).unwrap().sources["App"], "denied");
+    assert!(wake.try_recv().is_err());
+
+    hub.refresh(false);
+    wake.try_recv().expect("恢复授权应主动触发重扫");
+    hub.scan(|s, _| Ok(message(s, "history")));
+    assert!(hub.take(EXACT).unwrap().added.is_empty());
+    hub.scan(|s, _| Ok(message(s, "new")));
+    assert_eq!(hub.take(EXACT).unwrap().added[0].1.texts, ["new"]);
+
+    hub.configure(None);
+    wake.try_recv().unwrap();
+    hub.refresh(false);
+    assert!(wake.try_recv().is_err());
+}
+
+#[test]
 fn unrelated_edits_keep_inflight_reads_but_revocation_stops_the_scan() {
     let hub = routed();
     hub.scan(|_, _| Ok(Items::new()));

@@ -144,7 +144,14 @@ variants!(
     EdgeMargin(value),
     SegmentGap(value),
     Font(choice),
-    Mcp(edit)
+    Mcp(edit),
+    RequestNotificationAccess
+);
+variants!(
+    NotificationAccess,
+    Idle,
+    Requesting,
+    Complete { summary, details }
 );
 variants!(
     McpEdit,
@@ -215,6 +222,7 @@ record!(
     captured_hotkey,
     hotkey_error,
     notification_error,
+    notification_access,
     log_failed,
     version,
     luajit,
