@@ -463,6 +463,11 @@ pub(crate) enum Action {
     /// 当前快照允许请求的目标值。
     Toggle(bool),
     Slider,
+    WheelPicker {
+        count: usize,
+        selected: usize,
+    },
+    Pick(usize),
 }
 
 #[derive(Clone)]
@@ -533,7 +538,14 @@ impl Actions {
         prominent: bool,
     ) -> Option<Function> {
         let callback = self.callbacks.iter().find(|c| {
-            c.action == action
+            // 联动列可能已缩短，迟到的选择必须仍在当前快照内且能改变选中项。
+            let accepts = match (c.action, action) {
+                (Action::WheelPicker { count, selected }, Action::Pick(index)) => {
+                    index < count && index != selected
+                }
+                _ => c.action == action,
+            };
+            accepts
                 && match node {
                     NodeId::Path(_) => c.identity.is_none() && &c.path == path,
                     NodeId::Stable(id) => {
@@ -678,6 +690,16 @@ impl Snapshot {
             }
             Kind::Built(ViewKind::Slider { generation, .. }) if room.is_some() => {
                 register(*generation, Action::Slider, 2)?;
+            }
+            Kind::Built(ViewKind::WheelPicker { picker, generation }) if room.is_some() => {
+                register(
+                    *generation,
+                    Action::WheelPicker {
+                        count: picker.items.len(),
+                        selected: picker.index,
+                    },
+                    2,
+                )?;
             }
             Kind::Built(ViewKind::Canvas(c))
                 if visible && !slot.is_background() && c.hover && c.width > 0. && c.height > 0. =>

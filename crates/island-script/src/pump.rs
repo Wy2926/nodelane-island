@@ -662,6 +662,20 @@ impl Pump<'_> {
             } => self.worker.call(|| {
                 publications.action((&owner, &node, &path), Action::Slider, Some(serial), value)
             }),
+            PluginEvent::WheelPickerCommit {
+                serial,
+                owner,
+                node,
+                path,
+                index,
+            } => self.worker.call(|| {
+                publications.action(
+                    (&owner, &node, &path),
+                    Action::Pick(index),
+                    Some(serial),
+                    index.saturating_add(1),
+                )
+            }),
             PluginEvent::CanvasHover(hover) => {
                 self.worker.call(|| publications.canvas_hover(&hover))
             }

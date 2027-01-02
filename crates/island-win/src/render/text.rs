@@ -5,7 +5,10 @@ use island_core::{
     TextMeasurer,
     layout::{ScrollRun, SpanRun},
     theme::palette::Usage,
-    view::{Color, NEWLINES, ScrollStyle, Size, Text, TextMetrics, TextSpan, TextStyle, Truncate},
+    view::{
+        Color, NEWLINES, ScrollStyle, Size, Text, TextMetrics, TextSpan, TextStyle, Truncate,
+        WheelPicker,
+    },
 };
 use std::{
     cell::{Cell, RefCell, RefMut},
@@ -574,6 +577,19 @@ impl TextLayouts {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn layout_count(&self) -> usize {
+        self.0.runs.borrow().entries.len()
+    }
+
+    pub(super) fn picker_label(
+        &self,
+        text: &str,
+        width: f32,
+    ) -> Result<(IDWriteTextLayout1, Size)> {
+        self.layout(text, Face::text(TextStyle::Title), (width - 8.).max(0.), 1)
+    }
+
     pub(super) fn layout(
         &self,
         text: &str,
@@ -824,6 +840,25 @@ impl TextMeasurer for TextLayouts {
     fn prepare_scroll(&self, run: &ScrollRun, range: Range<usize>) {
         if let Err(e) = self.cache_scroll(run, range) {
             self.0.error.replace(Some(e));
+        }
+    }
+
+    fn prepare_picker(&self, picker: &WheelPicker, width: f32, from: f32, to: f32) {
+        // 仅预排弹簧覆盖的行及两端露出的邻项。循环跨多圈也只测一圈。
+        let mut first = from.min(to).floor() - 2.;
+        if !picker.wrap {
+            first = first.max(0.);
+        }
+        let last = from.max(to).ceil() + 2.;
+        for offset in 0..picker.items.len() {
+            let row = first + offset as f32;
+            if row > last || !picker.wrap && row >= picker.items.len() as f32 {
+                break;
+            }
+            if let Err(e) = self.picker_label(&picker.items[picker.index_at(row)], width) {
+                self.0.error.replace(Some(e));
+                break;
+            }
         }
     }
 

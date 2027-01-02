@@ -333,6 +333,7 @@ enum Annotation {
     },
     Choice(Arc<str>, bool),
     Slider(u8),
+    WheelPicker(Arc<str>),
     Toggle(bool),
 }
 
@@ -350,6 +351,7 @@ impl Annotation {
             },
             Paint::Choice(c) => Self::Choice(c.label, c.selected),
             Paint::Slider(p) => Self::Slider((p.value.clamp(0., 1.) * 100.).round() as u8),
+            Paint::WheelPicker(p) => Self::WheelPicker(p.items.get(p.index)?.clone()),
             Paint::Toggle(t) => Self::Toggle(t.value),
             _ => return None,
         })
@@ -371,6 +373,7 @@ impl Annotation {
             Self::Choice(label, true) => (label, "分段，已选中".into()),
             Self::Choice(label, false) => (label, "分段，未选中".into()),
             Self::Slider(percent) => ("滑块", format!("{percent}%")),
+            Self::WheelPicker(label) => ("滚轮选择器", label.to_string()),
             Self::Toggle(on) => ("开关", if *on { "已开启" } else { "已关闭" }.into()),
         }
     }
@@ -382,7 +385,7 @@ pub(super) struct KeyboardFocus {
     previous: Option<(HWND, u32)>,
     properties: Option<IAccPropServices>,
     control: Option<(Hit, Annotation)>,
-    pub slider_key: bool,
+    pub value_key: bool,
 }
 
 pub(super) fn foreground_window() -> HWND {
@@ -491,7 +494,7 @@ impl KeyboardFocus {
             previous: None,
             properties: None,
             control: None,
-            slider_key: false,
+            value_key: false,
         };
         // SAFETY: 仅输入窗所属线程在导航或编辑时借焦点。此前无焦点时 SetFocus 成功也可返回 NULL。
         unsafe {
@@ -513,7 +516,7 @@ impl KeyboardFocus {
         let Some(props) = &self.properties else {
             return;
         };
-        let slider_key = std::mem::take(&mut self.slider_key);
+        let value_key = std::mem::take(&mut self.value_key);
         // WM_KILLFOCUS 的异步通知可能还在队列里，失焦后只能撤销标注。
         // SAFETY: GetFocus 只读取本线程的键盘焦点，不查询其他应用的前台窗口。
         let next = control
@@ -523,7 +526,8 @@ impl KeyboardFocus {
             return;
         }
         let value_changed = matches!((&self.control, &next),
-            (Some((a, Annotation::Slider(_))), Some((b, Annotation::Slider(_)))) if a == b);
+            (Some((a, Annotation::Slider(_))), Some((b, Annotation::Slider(_))))
+            | (Some((a, Annotation::WheelPicker(_))), Some((b, Annotation::WheelPicker(_)))) if a == b);
         self.control = next;
         let client = OBJID_CLIENT.0 as u32;
         // SAFETY: 本线程持有输入窗和 COM 接口；服务在调用内复制字符串，导航退出前清除标注。
@@ -548,13 +552,16 @@ impl KeyboardFocus {
             }
             let description = HSTRING::from(description);
             set(PROPID_ACC_DESCRIPTION, &description);
-            if matches!(annotation, Annotation::Slider(_)) {
+            if matches!(
+                annotation,
+                Annotation::Slider(_) | Annotation::WheelPicker(_)
+            ) {
                 set(PROPID_ACC_VALUE, &description);
             }
             // 后台进度快照只更新查询值。方向键调值才通知读屏，不反复宣告获得焦点。
             let event = if !value_changed {
                 EVENT_OBJECT_FOCUS
-            } else if slider_key {
+            } else if value_key {
                 EVENT_OBJECT_VALUECHANGE
             } else {
                 return;
@@ -691,6 +698,17 @@ pub(super) mod tests {
         assert_eq!(slider(0.506).text().1, "51%");
         assert_eq!(slider(-0.01).text().1, "0%");
         assert_eq!(slider(1.01).text().1, "100%");
+    }
+
+    #[test]
+    fn msaa_wheel_picker_reads_the_selected_label() {
+        let picker = island_core::view::WheelPicker {
+            items: ["冬".into(), "春".into()].into(),
+            index: 1,
+            wrap: true,
+        };
+        let annotation = Annotation::from_paint(Paint::WheelPicker(picker)).unwrap();
+        assert_eq!(annotation.text(), ("滚轮选择器", "春".into()));
     }
 
     #[test]

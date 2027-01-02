@@ -48,6 +48,8 @@ mod timing;
 mod toggle;
 #[path = "stage_input/transient.rs"]
 mod transient;
+#[path = "stage_input/wheel_picker.rs"]
+mod wheel_picker;
 
 const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 144);
 const DOCK: BlobId = BlobId::Anchor(Anchor::Dock);

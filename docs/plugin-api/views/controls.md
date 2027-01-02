@@ -1,6 +1,6 @@
 # 按钮和受控输入
 
-开关、滑块、步进器和分段选择只在 Expanded 中独立交互。在 Compact、Minimal 或按钮内只显示值。可用 `color` 着色。
+开关、滑块、步进器和分段选择只在 Expanded 中独立交互。在 Compact、Minimal 或按钮内只显示值。可用 `color` 着色。滚轮选择器仅在 Expanded 的按钮外显示。
 
 回调收到的是**请求值**。用 Activity 的 `set` 或 Alert、Transient 的 `update` 发布接受的结果。宿主按同一代次、同一呈现的最新快照解析 Key 或树路径，切换对象或动作时要换 Key。
 
@@ -62,6 +62,37 @@ end
 `ui.slider(v, on_commit, opts?)` 限制在 `[0, 1]`。按下定位，宿主预览拖动，松手调用一次 `on_commit(value)`；用下一份快照确认，拒绝时回传原值。Esc、失去捕获、换代或目标消失取消拖动。
 
 用 Tab 移焦，左 / 下减小，右 / 上增大，每步 `0.01`，值改变即提交。
+
+## 滚轮选择器
+
+声明 `@min_host 0.5.1`。`ui.wheel_picker(items, index, on_change, opts?)` 显示一列选项，当前项居中。默认尺寸为 80 × 78 DIP。多列用 `ui.hstack` 并排放置，为每列设置稳定的 Key。
+
+- `items` 是至少含两项的连续数组。每项为非空白 UTF-8 字符串，不能含控制字符或换行。组件不对选项数量或单项字符数设置上限。显示空间不足时只省略超出列宽的文字，回调下标仍对应原数组。
+- `index` 和 `on_change(index)` 都用从 1 开始的整数下标。`opts.wrap` 默认为 `false`，在首尾停止。设为 `true` 时首尾相接。
+- 在列上滚动鼠标滚轮、点选相邻项，或用 Tab 移焦后按 ↑ / ↓ 选择上一项或下一项。上下拖动时宿主预览位置，松手吸附到最近一项，值改变才提交。Esc 或失去捕获会取消拖动。
+- 在回调中发布新快照确认结果。联动更新选项时，同步把下标调整到有效范围。宿主会丢弃已越界或已选中的迟到请求。重排选项或改变下标含义时请换 Key。
+
+```lua
+local ui, act = island.ui
+local hours, minutes = {}, {}
+for n = 0, 23 do hours[n + 1] = string.format("%02d", n) end
+for n = 0, 59 do minutes[n + 1] = string.format("%02d", n) end
+
+act = island.activity {
+  state = { hour = 9, minute = 30 },
+  view = function(s)
+    return { expanded = { size = "l", bottom = ui.hstack {
+      ui.wheel_picker(hours, s.hour + 1, function(i)
+        act:set { hour = i - 1 }
+      end, { key = "hour", wrap = true }),
+      ui.text(":"),
+      ui.wheel_picker(minutes, s.minute + 1, function(i)
+        act:set { minute = i - 1 }
+      end, { key = "minute", wrap = true }),
+    } } }
+  end,
+}
+```
 
 ## 步进器
 

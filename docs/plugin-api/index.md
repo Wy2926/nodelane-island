@@ -22,7 +22,7 @@ Windows 11 / Windows 10 22H2 x64 · LuaJIT 2.1（Lua 5.1 语义）· 内核 API 
 - [Activity 横排宽度](views/index.md#单元最大宽度与稳定宽度) — 用 `compact.max_width` 放宽长内容，`width_mode` 选择自适应、稳定或固定宽度。按 `width_key` 切换内容时重新定宽。
 - [Island 主题与自定义 HLSL](theme.md) — [色板与适配规则](theme.md#色板与适配规则)、[可调半透明主题示例](theme-example.md)、[选择和切换](theme-management.md)、实时参数、纹理、后处理、桌面取样、命中轮廓、布局、字体、自绘控件与动效。
 - [桌面 View](views/index.md) — Slot、[颜色与局部底面](views/index.md#颜色与局部底面)、[自定义展开体尺寸](views/index.md#自定义展开体尺寸)、[展开体顶行高度](views/index.md#展开体顶行高度)、布局、控件、[采样图](views/progress.md#采样图)、[滚动正文](views/content.md#滚动正文)、[正文编辑框](views/content.md#正文编辑框)和 `island.presentation`。
-- [按钮和受控输入](views/controls.md) — [整框按钮](views/controls.md#整框按钮)与[对应的主题外观](theme-controls.md#整框按钮外观)、开关、滑块、步进器和分段选择。
+- [按钮和受控输入](views/controls.md) — [整框按钮](views/controls.md#整框按钮)与[对应的主题外观](theme-controls.md#整框按钮外观)、开关、滑块、[滚轮选择器](views/controls.md#滚轮选择器)、步进器和分段选择。
 - [分页与短列表](views/navigation.md) — `ui.pager` 可按可用空间[自动分列分页](views/navigation.md#网格分页)。手排页可用 [`initial_page`](views/navigation.md#首显页) 和 [`on_change`](views/navigation.md#翻页通知) 恢复上次浏览的页，或从 [Compact 图标直达指定页](views/navigation.md#从-compact-直达某一页)。
 - [文字与图像](views/content.md) — [单行滚动](views/content.md#单行滚动)、[片段着色](views/content.md#片段着色)、[图像资源](views/content.md#图像资源)。
 - [画布指令](views/canvas.md) — 静态图形、[悬停回调](views/canvas.md#悬停回调)、[循环滚动](views/canvas.md#循环滚动)、[全幅背景](views/canvas.md#全幅背景)与[主体背景](views/canvas.md#主体背景)。

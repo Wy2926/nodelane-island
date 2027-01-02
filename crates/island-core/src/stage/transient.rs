@@ -389,7 +389,8 @@ impl<M: TextMeasurer> Stage<M> {
             match &mut event {
                 StageEvent::Click { serial, .. }
                 | StageEvent::ButtonHold { serial, .. }
-                | StageEvent::SliderCommit { serial, .. } => {
+                | StageEvent::SliderCommit { serial, .. }
+                | StageEvent::WheelPickerCommit { serial, .. } => {
                     *serial = self.next_interaction();
                     self.interaction_anchor = self
                         .transient_anchor()

@@ -852,7 +852,8 @@ variants!(
         placeholder,
         options,
         generation
-    }
+    },
+    WheelPicker { picker, generation }
 );
 record!(
     TextMetrics,
@@ -1058,6 +1059,7 @@ impl Wire for ProgressBinding {
     }
 }
 record!(Progress, value, binding, color);
+record!(WheelPicker, items, index, wrap);
 record!(SegmentedOption, key, label, disabled);
 variants!(SeriesKind, Waveform, Equalizer, Sparkline);
 record!(Series, kind, samples, color, progress, binding, instant);

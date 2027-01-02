@@ -453,10 +453,10 @@ impl<M: TextMeasurer> Stage<M> {
                         )
                     })
                     .map(|(_, p)| Hit {
-                        button: (!matches!(p.paint, Paint::Slider(_)))
+                        button: (!matches!(p.paint, Paint::Slider(_) | Paint::WheelPicker(_)))
                             .then(|| (p.id.clone(), p.path.clone())),
                         toggle: p.paint.toggle_request(),
-                        slider: matches!(p.paint, Paint::Slider(_))
+                        slider: matches!(p.paint, Paint::Slider(_) | Paint::WheelPicker(_))
                             .then(|| (p.id.clone(), p.path.clone())),
                         ..hit.clone()
                     }),
@@ -852,11 +852,17 @@ impl<M: TextMeasurer> Stage<M> {
                     self.activate_hit(hit, None, true);
                 }
             }
+            NavigationKey::Up | NavigationKey::Down if self.is_picker(&nav.focus) => {
+                if self.keyboard_ready(&nav.focus) {
+                    let step = if key == NavigationKey::Down { 1. } else { -1. };
+                    self.step_picker(nav.focus.clone(), step);
+                }
+            }
             NavigationKey::Left
             | NavigationKey::Right
             | NavigationKey::Up
             | NavigationKey::Down
-                if nav.focus.slider.is_some() =>
+                if nav.focus.slider.is_some() && !self.is_picker(&nav.focus) =>
             {
                 let step = if matches!(key, NavigationKey::Left | NavigationKey::Down) {
                     -0.01

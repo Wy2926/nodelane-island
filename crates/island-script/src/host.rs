@@ -77,6 +77,13 @@ pub enum PluginEvent {
         path: ViewPath,
         value: f32,
     },
+    WheelPickerCommit {
+        serial: u64,
+        owner: Owner,
+        node: NodeId,
+        path: ViewPath,
+        index: usize,
+    },
     CanvasHover(CanvasHover),
     PageChanged(PageChange),
     TextEditor(TextEdit),
@@ -684,6 +691,22 @@ impl PluginRouter {
                     node,
                     path,
                     value,
+                },
+            ),
+            StageEvent::WheelPickerCommit {
+                serial,
+                owner,
+                node,
+                path,
+                index,
+            } => (
+                control(&owner),
+                PluginEvent::WheelPickerCommit {
+                    serial,
+                    owner,
+                    node,
+                    path,
+                    index,
                 },
             ),
             StageEvent::CanvasHover(hover) => {

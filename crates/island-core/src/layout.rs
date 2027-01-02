@@ -75,6 +75,9 @@ pub trait TextMeasurer {
     /// 仅在换页、重排或输入时准备可见行及弹簧行程，逐帧绘制只读。
     fn prepare_scroll(&self, _run: &ScrollRun, _range: Range<usize>) {}
 
+    /// 滚轮以项为单位，循环时行程允许跨越首尾。
+    fn prepare_picker(&self, _picker: &WheelPicker, _width: f32, _from: f32, _to: f32) {}
+
     /// Leading edge and advance for each character of one untrimmed line. A shaping
     /// backend can obtain these from the same text layout it uses to paint the run.
     /// The fallback measures prefixes so tracking and kerning contribute to advances.
@@ -311,6 +314,7 @@ pub enum Paint {
     Progress(Progress),
     ProgressBar(ProgressBar),
     Slider(Progress),
+    WheelPicker(WheelPicker),
     /// None 随宿主翻页进度采样；独立指示器由插件给定目标页。
     PageIndicator {
         index: Option<u8>,
@@ -342,6 +346,7 @@ impl PartialEq for Paint {
             (Self::Symbol(a), Self::Symbol(b)) => a == b,
             (Self::ProgressBar(a), Self::ProgressBar(b)) => a == b,
             (Self::Progress(a), Self::Progress(b)) | (Self::Slider(a), Self::Slider(b)) => a == b,
+            (Self::WheelPicker(a), Self::WheelPicker(b)) => a == b,
             (Self::Ring(a), Self::Ring(b)) => a == b,
             (Self::Toggle(a), Self::Toggle(b)) => a == b,
             (Self::Segmented(a, n), Self::Segmented(b, m)) => a == b && n == m,
@@ -374,7 +379,7 @@ impl Paint {
 
     pub(crate) fn interactive(&self) -> bool {
         self.button()
-            || matches!(self, Self::Slider(_))
+            || matches!(self, Self::Slider(_) | Self::WheelPicker(_))
             || self.toggle_request().is_some()
             || self.editor().is_some()
     }
@@ -388,7 +393,7 @@ impl Paint {
         let (rect, radius) = self.control_bounds(rect, radius);
         // 显式整框以矩形边界为准，按中心和半尺寸重算距离会因舍入漏掉边界点。
         rect.contains(p.x, p.y)
-            && (matches!(self, Self::Slider(_))
+            && (matches!(self, Self::Slider(_) | Self::WheelPicker(_))
                 || matches!(self, Self::Button(b) if b.bounds)
                 || Contour::new(rect, radius, 2.).sdf(p) <= 0.)
     }
@@ -1027,6 +1032,7 @@ impl<'a> Measure<'a> {
             generation: match &view.kind {
                 ViewKind::Button { generation, .. }
                 | ViewKind::Slider { generation, .. }
+                | ViewKind::WheelPicker { generation, .. }
                 | ViewKind::Segmented { generation, .. }
                 | ViewKind::Pager { generation, .. }
                 | ViewKind::ScrollText { generation, .. }
@@ -1181,6 +1187,16 @@ impl<'a> Measure<'a> {
                 square(self.controls().spinner.size.or(*size).unwrap_or(22.))
             }
             ViewKind::Toggle { .. } => self.toggle_size(slot),
+            ViewKind::WheelPicker { picker, .. } => {
+                if top.is_none()
+                    || self.in_button
+                    || picker.items.len() < 2
+                    || picker.index >= picker.items.len()
+                {
+                    return None;
+                }
+                Size::new(80., 78.)
+            }
             ViewKind::Progress(_) | ViewKind::ProgressBar(_) | ViewKind::Slider { .. } => {
                 // 按钮内和锚点内的滑块按只读进度条测量，与下方生成的 Paint 一致。
                 let controls = self.controls();
@@ -1755,6 +1771,10 @@ impl<'a> Measure<'a> {
                 bar.progress.color = bar.progress.color.map(|c| ink.color(c));
                 bar.track = ink.color(bar.track);
                 Paint::ProgressBar(bar)
+            }
+            ViewKind::WheelPicker { picker, .. } => {
+                radius = (rect.height / 6.).min(8.);
+                Paint::WheelPicker(picker.clone())
             }
             ViewKind::Progress(p) | ViewKind::Slider { progress: p, .. } => {
                 let p = Progress {

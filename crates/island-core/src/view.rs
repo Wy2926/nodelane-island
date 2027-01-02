@@ -466,6 +466,11 @@ pub enum ViewKind {
         progress: Progress,
         generation: u64,
     },
+    /// 展开体内的单列滚轮。拖动时宿主预览，松手只提交吸附后的索引。
+    WheelPicker {
+        picker: WheelPicker,
+        generation: u64,
+    },
     /// 只显示插件确认的状态；点击请求相反的布尔值。
     Toggle {
         value: bool,
@@ -751,6 +756,27 @@ pub struct Progress {
     /// 有绑定时 value 保留时钟锚点处的静态读数。
     pub binding: Option<crate::clock::ProgressBinding>,
     pub color: Option<Color>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WheelPicker {
+    pub items: Arc<[Arc<str>]>,
+    /// 从零开始的选中项。
+    pub index: usize,
+    pub wrap: bool,
+}
+
+impl WheelPicker {
+    pub fn index_at(&self, position: f32) -> usize {
+        // 用整数折返，避免长列表的负位置取浮点余数时舍入到末项之后。
+        let count = self.items.len().max(1) as i64;
+        let row = position.round() as i64;
+        if self.wrap {
+            row.rem_euclid(count) as usize
+        } else {
+            row.clamp(0, count - 1) as usize
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1152,6 +1178,13 @@ impl View {
                 binding: None,
                 color,
             },
+            generation: 0,
+        })
+    }
+
+    pub fn wheel_picker(picker: WheelPicker) -> Self {
+        Self::new(ViewKind::WheelPicker {
+            picker,
             generation: 0,
         })
     }

@@ -29,6 +29,7 @@ pub use pager::PageChange;
 pub use positioning::PositionTarget;
 use presentations::Presentations;
 use selector::Selector;
+use slider::SliderCapture;
 pub use visibility::{Foreground, HidePolicy, WindowMode};
 
 use crate::{
@@ -297,6 +298,14 @@ pub enum StageEvent {
         path: ViewPath,
         value: f32,
     },
+    WheelPickerCommit {
+        serial: u64,
+        owner: Owner,
+        node: NodeId,
+        path: ViewPath,
+        /// 选中项的下标，从零开始。
+        index: usize,
+    },
     CanvasHover(CanvasHover),
     TextEditor(TextEdit),
     PageChanged(PageChange),
@@ -411,6 +420,7 @@ pub struct Hit {
     /// 编辑框和开关复用按钮的命中路径；开关额外记录请求值。
     pub button: Option<(NodeId, ViewPath)>,
     pub toggle: Option<bool>,
+    /// 滑块和滚轮选择器独占拖动，松手后按各自的值类型提交。
     pub slider: Option<(NodeId, ViewPath)>,
     /// 不可用控件和换入中的提醒控件挡住下层单击，仍允许宿主的拖动和右键手势。
     pub blocked: bool,
@@ -463,10 +473,6 @@ struct PressArea {
     contour: crate::geometry::Contour,
     shape: Option<crate::geometry::Polygon>,
     layout: crate::geometry::Contour,
-}
-struct SliderCapture {
-    hit: Hit,
-    dragging: bool,
 }
 struct Drag {
     id: GroupId,
@@ -1120,8 +1126,6 @@ impl<M: TextMeasurer> Stage<M> {
                             })
                     });
                 }
-                // 拒绝提交时插件可以原值回传；即使布局完全相同也要恢复权威值。
-                self.content.restore_sliders(&owner);
                 if self.concealed() {
                     self.content.forget_owner(&owner);
                 }
@@ -1130,6 +1134,15 @@ impl<M: TextMeasurer> Stage<M> {
                 }
                 self.arbiter.apply_command(command, now);
                 self.sync_parking();
+                // 确认后再恢复权威值，既保留滚轮提交方向，也允许回传原值拒绝修改。
+                let captured = self
+                    .slider
+                    .as_ref()
+                    .filter(|s| s.hit.owner.as_ref() == Some(&owner))
+                    .and_then(|s| s.hit.control())
+                    .map(|(node, _)| node);
+                self.content
+                    .restore_sliders(&owner, captured, &self.measurer);
             }
             Input::Theme(theme) => {
                 self.theme_source = theme;
@@ -1377,12 +1390,8 @@ impl<M: TextMeasurer> Stage<M> {
                     // 滑块和长按可在松手激活之前提交动作。
                     self.interaction_anchor = Some(hit.blob.anchor().parent());
                     if gesture == Gesture::Left && hit.slider.is_some() {
-                        self.slider = Some(SliderCapture {
-                            hit: hit.clone(),
-                            dragging: false,
-                        });
+                        self.begin_slider(hit.clone(), p);
                         self.hold_reading();
-                        self.scrub_slider(p);
                         self.feedback();
                         return;
                     }
@@ -1429,6 +1438,17 @@ impl<M: TextMeasurer> Stage<M> {
             return;
         };
         if blob.dock() || self.capturing() || self.pressed.is_some() || !self.allows_input(blob) {
+            return;
+        }
+        // 选择器独占这一列的完整滚轮增量，首尾也不能穿透到分页器。
+        if let Some(hit) = self.hover.as_ref().filter(|h| self.is_picker(h)) {
+            self.wheel_delta += i64::from(delta);
+            let steps = -self.wheel_delta / 120;
+            self.wheel_delta %= 120;
+            if steps != 0 {
+                self.interaction_anchor = Some(blob.anchor().parent());
+                self.step_picker(hit.clone(), steps as f32);
+            }
             return;
         }
         // 精密滚轮按真实增量阅读，不能用轮换的节流和半格余量。

@@ -230,7 +230,8 @@ impl Incoming {
                 self.queue.retain(|(at, event)| match event {
                     PluginEvent::Click { owner, .. }
                     | PluginEvent::ButtonHold { owner, .. }
-                    | PluginEvent::SliderCommit { owner, .. } => {
+                    | PluginEvent::SliderCommit { owner, .. }
+                    | PluginEvent::WheelPickerCommit { owner, .. } => {
                         !group.contains(at)
                             || !matches!(owner, Owner::Activity(id) if id == &edit.id)
                     }

@@ -1166,6 +1166,43 @@ impl Painter {
                     };
                     dc.DrawTextLayout(origin, &layout, ink, D2D1_DRAW_TEXT_OPTIONS_CLIP);
                 }
+                Paint::WheelPicker(picker) => {
+                    let height = r.height / 3.;
+                    let center = Rect::new(r.x, r.y + height, r.width, height);
+                    dc.FillRoundedRectangle(&rounded(center, c.radius), self.surface(None, c));
+                    let position = c.progress.unwrap_or(picker.index as f32);
+                    let tint = foreground();
+                    // 滚过半行时上下边缘各露出半项。按终态宽度排版，仅变换字形和透明度。
+                    dc.PushAxisAlignedClip(&rect(r), D2D1_ANTIALIAS_MODE_ALIASED);
+                    let result = (-1..=2).try_for_each(|offset| -> Result<()> {
+                        let row = position.floor() + offset as f32;
+                        let dy = row - position;
+                        if dy.abs() >= 2.
+                            || !picker.wrap && (row < 0. || row >= picker.items.len() as f32)
+                        {
+                            return Ok(());
+                        }
+                        let label = &picker.items[picker.index_at(row)];
+                        let (layout, size) =
+                            self.layouts.picker_label(label, c.layout_size.width)?;
+                        let scale = c
+                            .scale
+                            .min(r.width / size.width.max(1.))
+                            .min(height / size.height.max(1.))
+                            * (1. - 0.14 * dy.abs());
+                        let origin = text_origin(
+                            r.center().0 - size.width * scale * 0.5,
+                            r.center().1 + dy * height - size.height * scale * 0.5,
+                            scale,
+                        );
+                        let ink = self.ink(tint, c.opacity * (1. - 0.5 * dy.abs()));
+                        dc.DrawTextLayout(origin, &layout, ink, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                        dc.SetTransform(&Matrix3x2::identity());
+                        Ok(())
+                    });
+                    dc.PopAxisAlignedClip();
+                    result?;
+                }
                 Paint::Progress(p) | Paint::Slider(p) => {
                     let slider = &controls.slider;
                     let progress = &controls.progress;

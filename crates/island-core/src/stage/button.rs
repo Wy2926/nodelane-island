@@ -47,6 +47,10 @@ impl<M: TextMeasurer> Stage<M> {
         })
     }
 
+    pub(super) fn is_picker(&self, hit: &Hit) -> bool {
+        hit.slider.is_some() && matches!(self.control_paint(hit), Some(Paint::WheelPicker(_)))
+    }
+
     fn button_options(&self, hit: &Hit) -> Option<&Button> {
         hit.button.as_ref()?;
         match self.control_paint(hit)? {
@@ -98,18 +102,22 @@ impl<M: TextMeasurer> Stage<M> {
         }
         let paint = match self.control_paint(hit) {
             Some(p @ (Paint::Button(_) | Paint::Choice(_) | Paint::Toggle(_))) => p.clone(),
-            Some(Paint::Slider(progress)) => {
+            Some(Paint::Slider(_) | Paint::WheelPicker(_)) => {
                 // 方向键按目标值累进，回传或拒绝也会重设目标；不读弹簧途中的每帧位置。
-                let mut progress = *progress;
                 let body = self.bodies.iter().find(|b| b.id == hit.blob)?;
-                let (_, _, spring) = self.content.slider(
+                let (_, paint, spring) = self.content.slider(
                     body,
                     self.reduced,
                     hit.owner.as_ref()?,
                     &mut hit.slider.clone()?,
                 )?;
-                progress.value = spring.target;
-                Paint::Slider(progress)
+                let mut paint = paint.clone();
+                match &mut paint {
+                    Paint::Slider(progress) => progress.value = spring.target,
+                    Paint::WheelPicker(picker) => picker.index = picker.index_at(spring.target),
+                    _ => return None,
+                }
+                paint
             }
             _ => Paint::Button(nav.anchor_button.clone()?),
         };

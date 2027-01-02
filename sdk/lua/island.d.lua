@@ -268,6 +268,9 @@
 ---@field on_cancel? IslandEditorCallback # 仅 Activity。声明后 Esc 放弃草稿，回传入场正文和选区；否则 Esc 提交改动。
 ---@field on_blur? IslandEditorCallback # 仅 Activity。编辑结束时最后通知。可编辑时至少提供 on_change、on_commit、on_submit、on_blur 之一。
 
+---@class IslandWheelPickerOptions: IslandViewOptions
+---@field wrap? boolean # 默认 false，到达首尾即停。true 时首尾相接。
+
 ---@class IslandStepperOptions: IslandColorOptions
 ---@field key string # Non-empty, stable and unique within the presentation. Change it when switching targets.
 ---@field min number # First tick.
@@ -374,6 +377,7 @@
 ---@field symbol fun(name: IslandSymbolName, opts?: IslandSymbolOptions): IslandView
 ---@field progress fun(v: number|IslandProgressBinding, opts?: IslandProgressOptions): IslandView # 只读进度，限制在 0..1。绑定与 indeterminate=true 互斥。
 ---@field slider fun(v: number, on_commit: fun(value: number), opts?: IslandColorOptions): IslandView # Expanded：0..1。松手或用方向键调值时提交，用快照确认。所在网格的列数或每页容量改变时取消拖动，恢复快照值，不提交，需重新按下。
+---@field wheel_picker fun(items: string[], index: integer, on_change: fun(index: integer), opts?: IslandWheelPickerOptions): IslandView # 0.5.1 起，仅 Expanded 按钮外。连续数组，至少两项，标签须为非空白单行 UTF-8 字符串，不能含控制字符。下标从 1 起，滚轮、点选、方向键或拖动松手时提交。
 ---@field toggle fun(value: boolean, on_change: fun(enabled: boolean), opts?: IslandColorOptions): IslandView # Expanded: request the opposite state on click, Enter or Space. Publish the accepted value.
 ---@field stepper fun(value: number, on_change: fun(value: number), opts: IslandStepperOptions): IslandView # Expanded: short press steps once; hold for 500 ms to repeat every 100 ms until the limit.
 ---@field segmented fun(value: string, on_change: fun(key: string), opts: IslandSegmentedOptions): IslandView # Expanded: publish the accepted option key to move the shared highlight.

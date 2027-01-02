@@ -16,7 +16,7 @@ use island_core::view::{
     Color, ContentTransition, EDITOR_LIMIT, EditorEvent, EditorOptions, MAX_PAGES, NEWLINES,
     Progress, ProgressBar, ScrollMode, ScrollStyle, Series, SeriesKind, Stack, Symbol, SymbolId,
     Text, TextReveal, TextScroll, TextSelection, TextSpan, TextStyle, Truncate, ViewKind,
-    editor_units,
+    WheelPicker, editor_units,
 };
 use mlua::{AnyUserData, Error, FromLua, Lua, Result, Table, Value};
 use options::{Finite, Options};
@@ -187,6 +187,10 @@ pub(crate) fn install(lua: &Lua, source_dir: &Path, generation: u64) -> Result<T
         )?,
     )?;
     ui.set(
+        "wheel_picker",
+        lua.create_function(move |lua, args| wheel_picker(lua, args, generation))?,
+    )?;
+    ui.set(
         "stepper",
         lua.create_function(move |lua, args| tree::stepper(lua, args, generation))?,
     )?;
@@ -216,6 +220,58 @@ pub(crate) fn install(lua: &Lua, source_dir: &Path, generation: u64) -> Result<T
         )?,
     )?;
     Ok(ui)
+}
+
+fn wheel_picker(
+    lua: &Lua,
+    (items, index, change, opts): (Table, Value, mlua::Function, Options),
+    generation: u64,
+) -> Result<AnyUserData> {
+    let count = items.raw_len();
+    if count < 2 {
+        return Err(Error::runtime("wheel_picker requires at least 2 items"));
+    }
+    let index = match index {
+        Value::Integer(i) if (1..=count as i64).contains(&i) => i as usize - 1,
+        _ => {
+            return Err(Error::runtime(
+                "wheel_picker index must be an integer in 1..#items",
+            ));
+        }
+    };
+    let items = read_array(items, |value: Value| {
+        if let Value::String(s) = value {
+            let text = s.to_str()?;
+            if !text.trim().is_empty()
+                && !text.contains(char::is_control)
+                && !text.contains(NEWLINES)
+            {
+                return Ok(Arc::<str>::from(text.as_ref()));
+            }
+        }
+        Err(Error::runtime(
+            "wheel_picker requires nonblank single-line labels without control characters",
+        ))
+    })?;
+    let wrap = match opts.get("wrap")? {
+        None => false,
+        Some(Value::Boolean(b)) => b,
+        _ => return Err(Error::runtime("wheel_picker wrap must be boolean")),
+    };
+    let element = leaf(
+        lua,
+        &opts,
+        ViewKind::WheelPicker {
+            picker: WheelPicker {
+                items: items.into(),
+                index,
+                wrap,
+            },
+            generation,
+        },
+    )?;
+    element.set_nth_user_value(2, change)?;
+    Ok(element)
 }
 
 // 时钟与仪表在 Lua 原始精度下校验时间和角度，不能先转成 DIP。

@@ -157,11 +157,12 @@ impl<M: TextMeasurer> Stage<M> {
                     blocked = cmd.blocks_input;
                     toggle = cmd.paint.toggle_request().filter(|_| !blocked);
                     let action = (!blocked).then(|| (cmd.node.clone(), cmd.path.clone()));
-                    (button, slider) = if matches!(cmd.paint, Paint::Slider(_)) {
-                        (None, action)
-                    } else {
-                        (action, None)
-                    };
+                    (button, slider) =
+                        if matches!(cmd.paint, Paint::Slider(_) | Paint::WheelPicker(_)) {
+                            (None, action)
+                        } else {
+                            (action, None)
+                        };
                     canvas = None;
                 }
                 if with_canvas
@@ -581,6 +582,12 @@ impl<M: TextMeasurer> Stage<M> {
         if changed {
             // 动画或重排也会改变命中，只撤销旧目标，不能替静止的指针触发展开。
             self.dwell = None;
+            // 相邻选择器和其下的分页器不能共享半格滚轮余量。
+            if self.hover.as_ref().is_some_and(|h| h.slider.is_some())
+                || hit.as_ref().is_some_and(|h| h.slider.is_some())
+            {
+                self.wheel_delta = 0;
+            }
             // Entry debounce belongs to the Blob, including when crossing Segments or Buttons.
             self.hover_at = hit.as_ref().and_then(|h| {
                 if self.hover.as_ref().is_some_and(|old| old.blob == h.blob) {

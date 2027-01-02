@@ -1275,7 +1275,7 @@ impl App {
         self.handle_gesture(input, now);
         if !up && let Some(focus) = &mut self.keyboard_focus {
             use NavigationKey::*;
-            focus.slider_key = matches!(key, Left | Right | Up | Down);
+            focus.value_key = matches!(key, Left | Right | Up | Down);
         }
         self.sync_hook(now)?;
         Ok(true)

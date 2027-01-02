@@ -591,6 +591,90 @@ fn theme_dials_and_tracks_use_independent_surfaces_and_share_canvas_commands() -
 }
 
 #[test]
+fn wheel_picker_readback_centers_the_selection_and_fades_wrapped_neighbors() -> TestResult {
+    use island_core::{activity::ExpandedSize, view::WheelPicker};
+    let column = |wrap| {
+        View::wheel_picker(WheelPicker {
+            items: (1..=12).map(|n| format!("{n:02}").into()).collect(),
+            index: 0,
+            wrap,
+        })
+    };
+    let mut d = Desktop::new(1.25, false)?;
+    d.activity(
+        "picker",
+        1,
+        ActivityViews {
+            compact_leading: Some(View::symbol("Clock")),
+            expanded: ExpandedViews {
+                size: ExpandedSize::Xl,
+                bottom: Some(View::hstack(8., vec![column(false), column(true)])),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    d.settle();
+    d.open();
+    d.settle();
+    let rest = d.capture(None)?;
+    let mut wrapped = None;
+    let mut count = 0;
+    d.stage.draw_commands(|c| {
+        let Paint::WheelPicker(picker) = c.paint else {
+            return;
+        };
+        count += 1;
+        let r = c.rect;
+        let (x, y) = r.center();
+        let peak = |row: f32| {
+            let cy = y + row * r.height / 3.;
+            (-12..12)
+                .flat_map(|dx| (-8..8).map(move |dy| Point::new(x + dx as f32, cy + dy as f32)))
+                .map(|p| d.pixel(&rest, p)[0])
+                .max()
+                .unwrap()
+        };
+        assert!(peak(0.) > 190);
+        assert!((50..140).contains(&peak(1.)));
+        if picker.wrap {
+            assert!((50..140).contains(&peak(-1.)));
+            wrapped = Some(r.midpoint());
+        } else {
+            assert_eq!(peak(-1.), 0);
+        }
+        near(
+            d.pixel(&rest, Point::new(x - 20., y)),
+            over(bgra(Color::ISLAND_BG), Color::SURFACE_SUBTLE, 1.),
+        );
+    });
+    assert_eq!(count, 2);
+    let initial = d.gpu.layouts.layout_count();
+    d.input(Input::Wheel {
+        point: wrapped.unwrap(),
+        delta: 360,
+    });
+    // 预排仅覆盖可见行程。首次滚过的新标签应在输入时准备好。
+    let prepared = d.gpu.layouts.layout_count();
+    assert!(prepared > initial);
+    d.advance(Duration::from_millis(32));
+    let rolling = d.capture(None)?;
+    d.settle();
+    let after = d.capture(None)?;
+    assert_eq!(d.gpu.layouts.layout_count(), prepared);
+    assert!(rolling.bgra != rest.bgra && rolling.bgra != after.bgra);
+    assert_idle(&mut d)?;
+    export(
+        d.scale,
+        vec![
+            ("wheel-rest", rest),
+            ("wheel-rolling", rolling),
+            ("wheel-after", after),
+        ],
+    )
+}
+
+#[test]
 fn slider_readback_shows_the_thumb_only_during_drag() -> TestResult {
     let color = Color::SEMANTIC_POSITIVE;
     for scale in SCALES {

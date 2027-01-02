@@ -6,7 +6,9 @@ use crate::{
     arbiter::{Arbiter, Decision, Owner},
     digits::Digits,
     geometry::{Contour, Point},
-    layout::{Identity, Layout, NodeId, PagerLayout, Paint, Primitive, Slot, ViewPath},
+    layout::{
+        Identity, Layout, NodeId, PagerLayout, Paint, Primitive, Slot, TextMeasurer, ViewPath,
+    },
     motion::{AxisTransform, BoxMotion, Expansion, Motion, scaled, translated},
     scene::{Anchor, BlobId, Body, Presence, SceneBlob},
     spring::{Morph, Spring},
@@ -49,6 +51,7 @@ pub struct DrawCommand<'a> {
     pub font_size: Option<f32>,
     pub blur: f32,
     /// 已完成比例；不确定态为短条在可用行程中的位置，不代表完成度。
+    /// 滚轮选择器以项为单位，循环时可越过首尾。
     pub progress: Option<f32>,
     /// 循环指示器或滚动画布的相位（圈），与有终点的进度弹簧分开。
     pub phase: f32,
@@ -207,6 +210,7 @@ fn value(p: &Paint) -> f32 {
             }
         }
         Paint::Progress(p) | Paint::Slider(p) | Paint::Segmented(p, _) => p.value.clamp(0., 1.),
+        Paint::WheelPicker(picker) => picker.index as f32,
         Paint::Choice(option) => f32::from(option.selected),
         Paint::PageIndicator {
             index: Some(i),
@@ -219,6 +223,25 @@ fn value(p: &Paint) -> f32 {
         _ => 0.,
     }
 }
+
+fn target_progress(spring: &mut Spring, paint: &Paint) {
+    let target = value(paint);
+    if let Paint::WheelPicker(picker) = paint
+        && picker.wrap
+    {
+        // 确认本地选择时保留输入方向（两项循环时两个方向等长）。
+        // 外部改值则走最短路径。平移整圈不改变当前可见内容或速度。
+        let count = picker.items.len() as f32;
+        let origin = if picker.index_at(spring.target) == picker.index {
+            spring.target
+        } else {
+            spring.value
+        };
+        spring.value -= ((origin - target) / count).round() * count;
+    }
+    spring.target = target;
+}
+
 fn buffer(p: &Paint) -> Option<f32> {
     match p {
         Paint::ProgressBar(b) if !b.indeterminate => b.buffer.map(|v| v.clamp(value(p), 1.)),
@@ -354,6 +377,22 @@ fn digits(p: &Paint, reduced: bool) -> Digits {
 }
 
 impl Track {
+    fn prepare_picker(&mut self, text: &impl TextMeasurer) {
+        if let Paint::WheelPicker(picker) = &self.item.paint {
+            // 跨越整列视口时只播放最后三行，避免为长距离跳转逐项排版。
+            let distance = self.progress.target - self.progress.value;
+            if distance.abs() > 3. {
+                self.progress.value = self.progress.target - distance.signum() * 3.;
+            }
+            text.prepare_picker(
+                picker,
+                self.item.rect.width,
+                self.progress.value,
+                self.progress.target,
+            );
+        }
+    }
+
     fn is_scroll(&self) -> bool {
         self.live && matches!(self.item.paint, Paint::ScrollText(_))
     }
@@ -575,7 +614,19 @@ impl Track {
         } else {
             springs.content
         };
-        if matches!(self.item.paint, Paint::ScrollText(_)) {
+        if matches!(self.item.paint, Paint::WheelPicker(_)) {
+            // 弹簧以项计，速度和停帧阈值仍按屏幕上的行高换算。
+            let row = (self.item.rect.height / 3.).max(1.);
+            let mut limits = style.dip;
+            limits.displacement /= row;
+            limits.speed /= row;
+            limits.max_speed /= row;
+            if reduced || self.feedback.target == 2. {
+                self.progress.snap(self.progress.target);
+            } else {
+                self.progress.advance_scaled(dt, springs.wheel, limits);
+            }
+        } else if matches!(self.item.paint, Paint::ScrollText(_)) {
             self.progress.advance_scaled(dt, springs.wheel, style.dip);
         } else {
             self.progress.advance_scaled(dt, preset, style.normalized);
@@ -1299,10 +1350,32 @@ impl Content {
         self.pagers.retain(|p| &p.owner != owner);
     }
 
-    pub fn restore_sliders(&mut self, owner: &Owner) {
+    pub fn restore_sliders(
+        &mut self,
+        owner: &Owner,
+        captured: Option<&NodeId>,
+        text: &impl TextMeasurer,
+    ) {
         for t in &mut self.tracks {
-            if t.live && &t.owner == owner && matches!(t.item.paint, Paint::Slider(_)) {
-                t.progress.target = value(&t.item.paint);
+            if t.live
+                && &t.owner == owner
+                && captured != Some(&t.item.id)
+                && matches!(t.item.paint, Paint::Slider(_) | Paint::WheelPicker(_))
+            {
+                let previous = t.progress.target;
+                target_progress(&mut t.progress, &t.item.paint);
+                // 原值回传可能不会触发重排，回程仍须准备沿途标签。
+                if t.progress.target != previous {
+                    t.prepare_picker(text);
+                }
+            }
+        }
+    }
+
+    pub fn prepare_pickers(&mut self, text: &impl TextMeasurer) {
+        for t in &mut self.tracks {
+            if t.live {
+                t.prepare_picker(text);
             }
         }
     }
@@ -1324,7 +1397,7 @@ impl Content {
         reduced: bool,
         owner: &Owner,
         (node, path): &mut (NodeId, ViewPath),
-    ) -> Option<(Rect, f32, &mut Spring)> {
+    ) -> Option<(Rect, &Paint, &mut Spring)> {
         let i = self.tracks.iter().position(|t| {
             t.live
                 && t.blob == body.id
@@ -1332,7 +1405,7 @@ impl Content {
                 && &t.item.id == node
                 && self.current_page(owner, &t.item)
                 && t.item.path.same_scope(path)
-                && matches!(t.item.paint, Paint::Slider(_))
+                && matches!(t.item.paint, Paint::Slider(_) | Paint::WheelPicker(_))
                 && t.handoff.is_none()
                 && t.alpha.target > 0.
         })?;
@@ -1342,11 +1415,7 @@ impl Content {
         if *path != t.item.path {
             path.clone_from(&t.item.path);
         }
-        (rect.width > 0. && rect.height > 0.).then_some((
-            rect,
-            value(&t.item.paint),
-            &mut t.progress,
-        ))
+        (rect.width > 0. && rect.height > 0.).then_some((rect, &t.item.paint, &mut t.progress))
     }
 
     pub fn retain_hidden_owners(&mut self, arbiter: &Arbiter) {
@@ -1525,6 +1594,7 @@ impl Content {
                         (Paint::PageIndicator { .. }, Paint::PageIndicator { .. })
                         | (Paint::Ring(_), Paint::Ring(_))
                         | (Paint::Slider(_), Paint::Slider(_))
+                        | (Paint::WheelPicker(_), Paint::WheelPicker(_))
                         | (Paint::Button(_), Paint::Button(_))
                         | (Paint::Segmented(..), Paint::Segmented(..))
                         | (Paint::Choice(_), Paint::Choice(_)) => true,
@@ -1701,15 +1771,20 @@ impl Content {
                         if p.paint.binding().is_some()
                             || instant && matches!(p.paint, Paint::Series(_))
                             || matches!(p.paint, Paint::Segmented(..)) && (reduced || !progress)
+                            || matches!((&t.item.paint, &p.paint), (Paint::WheelPicker(a), Paint::WheelPicker(b))
+                                if reduced || a.items != b.items || a.wrap != b.wrap)
                         {
                             // 绑定值由帧时钟直接采样，不能再用弹簧追赶。直切波形与分段强调底同样直接落位。
                             t.progress.snap(value(&p.paint));
-                        } else if changed || !t.live || !matches!(p.paint, Paint::Slider(_)) {
+                        } else if changed
+                            || !t.live
+                            || !matches!(p.paint, Paint::Slider(_) | Paint::WheelPicker(_))
+                        {
                             // 解除绑定后从当前读数续接数值弹簧；滑块等待回传时仍保留本地位置。
                             if let Some(binding) = t.item.paint.binding() {
                                 t.progress.snap(binding.sample(now));
                             }
-                            t.progress.target = value(&p.paint);
+                            target_progress(&mut t.progress, &p.paint);
                         }
                         if changed {
                             if series
@@ -1917,7 +1992,10 @@ impl Content {
                 t.scale.snap(1.);
                 t.blur.snap(0.);
                 t.button_scale.snap(1.);
-                if matches!(t.item.paint, Paint::Toggle(_) | Paint::ScrollText(_)) {
+                if matches!(
+                    t.item.paint,
+                    Paint::Toggle(_) | Paint::ScrollText(_) | Paint::WheelPicker(_)
+                ) {
                     t.progress.snap(t.progress.target);
                 }
                 if let Paint::Series(s) = &mut t.item.paint {
@@ -1969,7 +2047,11 @@ impl Content {
         for t in self.tracks.iter_mut().filter(|t| {
             matches!(
                 t.item.paint,
-                Paint::Button(_) | Paint::Toggle(_) | Paint::Choice(_) | Paint::Slider(_)
+                Paint::Button(_)
+                    | Paint::Toggle(_)
+                    | Paint::Choice(_)
+                    | Paint::Slider(_)
+                    | Paint::WheelPicker(_)
             )
         }) {
             let id = Some((&t.blob, &t.owner, &t.item.id));
@@ -2518,6 +2600,7 @@ impl Content {
                     0.
                 },
                 progress: match t.item.paint {
+                    Paint::WheelPicker(_) => Some(t.progress.value),
                     Paint::PageIndicator { index: None, .. } if t.live => self
                         .pager(t.blob)
                         .filter(|p| p.owns(t))

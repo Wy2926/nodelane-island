@@ -2248,6 +2248,70 @@ fn text_editor_validates_options_and_routes_the_current_callbacks_with_selection
 }
 
 #[test]
+fn wheel_picker_recovers_and_checks_the_latest_column_before_delivery() {
+    let f = Fixture::new();
+    f.plugin(
+        "picker",
+        r#"
+        local ui, act, calls = island.ui, nil, 0
+        act = island.activity {
+            state = {index=1},
+            view = function(s)
+                local items = {"甲","乙"}
+                if not s.short then
+                    for i = 3, 999 do items[i] = tostring(i) end
+                    items[1000] = string.rep("字", 80) .. "尾"
+                end
+                local wheel = ui.wheel_picker(items, s.index, function(i)
+                    calls = calls + 1
+                    if calls == 1 then error("retry " .. i) end
+                    act:set {index=i, short=i == 2}
+                end, {key="column", wrap=true})
+                return {expanded={size="l", center=ui.text(items[s.index]), bottom=wheel}}
+            end,
+        }
+        island.on("report", function() island.activity {id="calls"..calls} end)
+        "#,
+    );
+    let host = f.start();
+    let first = activity(&host);
+    let layout = layout::expanded(&first.views, first.views.expanded.size, 1280., &Monospace);
+    let wheel = layout
+        .primitives
+        .iter()
+        .find(|p| matches!(p.paint, layout::Paint::WheelPicker(_)))
+        .unwrap();
+    let pick = |index| StageEvent::WheelPickerCommit {
+        serial: 1,
+        owner: Owner::Activity(first.id.clone()),
+        node: wheel.id.clone(),
+        path: wheel.path.clone(),
+        index,
+    };
+    let mut stale = pick(999);
+    if let StageEvent::WheelPickerCommit { path, .. } = &mut stale {
+        path.generation += 1;
+    }
+    assert!(host.route(stale));
+    assert!(host.route(pick(999)));
+    assert!(text(&alert(&host).views.expanded.center).contains("retry 1000"));
+    assert!(host.route(pick(999)));
+    assert_eq!(
+        text(&activity(&host).views.expanded.center),
+        "字".repeat(80) + "尾"
+    );
+    assert!(host.route(pick(1)));
+    assert_eq!(text(&activity(&host).views.expanded.center), "乙");
+    // 列缩短后，第二项已选中，原末项已移除，两个排队的请求均失效。
+    for index in [1, 999, 0] {
+        assert!(host.route(pick(index)));
+    }
+    assert_eq!(text(&activity(&host).views.expanded.center), "甲");
+    send_event(&host, "picker", "report");
+    assert_eq!(activity(&host).id, ActivityId::new("picker", "calls4"));
+}
+
+#[test]
 fn slider_recovers_after_an_error_and_rejects_stale_generation_and_button_events() {
     let f = Fixture::new();
     f.plugin(

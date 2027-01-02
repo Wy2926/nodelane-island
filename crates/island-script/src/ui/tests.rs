@@ -1495,6 +1495,51 @@ fn list_aligns_mixed_rows_and_preserves_text_identity_when_controls_change() -> 
 }
 
 #[test]
+fn wheel_picker_validates_labels_and_snapshots_a_one_based_selection() -> Result<()> {
+    let lua = vm()?;
+    let (views, _) = views(
+        lua.load(
+            r#"
+            local function change() end
+            local items = {"甲", "乙"}
+            for _, index in ipairs {0, 3, 1.00000001, math.huge, 0/0, "1", true} do
+                assert(not pcall(ui.wheel_picker, items, index, change))
+            end
+            assert(not pcall(ui.wheel_picker, items, 1, nil))
+            assert(not pcall(ui.wheel_picker, items, 1, change, {wrap=1}))
+            for _, bad in ipairs {
+                {}, {"a"}, {"a", [3]="b"}, {"a","b",[20]="c"}, {"a","b",test="c"},
+                {"a",2}, {"a"," "}, {"a","b\n"}, {"a","b\0"}, {"a",string.char(255)},
+                {"a",string.rep("字",65) .. "\u{2028}尾"}
+            } do
+                assert(not pcall(ui.wheel_picker, bad, 1, change))
+            end
+            local first = ui.wheel_picker(items, 1, change)
+            items[1] = "丙"
+            for i = 3, 256 do items[i] = tostring(i) end
+            items[257] = string.rep("字", 65)
+            local last = ui.wheel_picker(items, #items, change, {wrap=true})
+            assert(not pcall(ui.wheel_picker, items, #items + 1, change))
+            return {expanded={size="l", bottom=ui.hstack {first, last}}}
+        "#,
+        )
+        .eval()?,
+    )?;
+    let ViewKind::HStack(row) = views.expanded.bottom.unwrap().kind else {
+        panic!("expected picker row");
+    };
+    let [first, last] = row.children.as_slice() else {
+        panic!("expected two pickers");
+    };
+    assert!(matches!(&first.kind, ViewKind::WheelPicker { picker, .. }
+        if picker.index == 0 && !picker.wrap && picker.items[0].as_ref() == "甲"));
+    assert!(matches!(&last.kind, ViewKind::WheelPicker { picker, .. }
+        if picker.index == 256 && picker.wrap && picker.items.len() == 257
+            && *picker.items[256] == "字".repeat(65)));
+    Ok(())
+}
+
+#[test]
 fn slider_and_toggle_actions_expire_when_the_same_key_becomes_read_only() -> Result<()> {
     let lua = vm()?;
     let page: Function = lua
