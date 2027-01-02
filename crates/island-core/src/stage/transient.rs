@@ -193,6 +193,8 @@ impl<M: TextMeasurer> Stage<M> {
 
     pub(super) fn reveal_transient_source(&mut self) {
         if let Some(TransientAnchor::Activity(id)) = self.transient_anchor()
+            // 插件借用锚点时，仍在「更多」中的来源只用 Dock 定位。
+            && !self.arbiter.only_in_more(id)
             && self.reveal_activity(id.clone()) == Anchor::Dock
         {
             self.arbiter.dock_hover(

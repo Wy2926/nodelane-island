@@ -281,7 +281,7 @@ impl<M: TextMeasurer> Stage<M> {
                     }
                     (_, ChannelPolicy::Activity { resident }) => Some(match resident {
                         Residency::Always => Secondary::OnDemand,
-                        Residency::OnDemand => Secondary::Always,
+                        Residency::OnDemand | Residency::MoreOnly => Secondary::Always,
                         Residency::Off => return None,
                     }),
                     (

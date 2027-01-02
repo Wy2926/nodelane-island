@@ -104,13 +104,13 @@ _Avoid_: 卡片、通知、Widget、Live Activity
 _Avoid_: Toast、弹窗、通知
 
 **更多**
-单击常驻胶囊的三点后纵向排列本组折叠的 **Activity**，**Dock** 还补入未显示的按需候选。单列面板与所属胶囊相连，每行显示插件图标、插件名称和该 **Activity** 的快捷键。
+单击常驻胶囊的三点后纵向排列本组折叠的 **Activity**，**Dock** 还补入未显示的「按需」和「仅在更多」活动。单列面板与所属胶囊相连，每行显示插件图标、插件名称和该 **Activity** 的快捷键。
 
 **Transient（临时岛）**
 插件响应用户操作发布的短时交互界面。默认在指针旁显示胶囊，也可指定 **Activity**、**Dock**、工作区或屏幕矩形为锚点。使用工作区锚点时，插件可指定窗口伸缩时保持原位的**支点**。它使用 **Activity Channel**，不占常驻单元，也不参与融合或停放。
 
 **Channel（渠道）**:
-插件在 **Header** 中静态声明的一类 **Activity** 或 **Alert**；用户按 Channel 配置常驻程度（always / on_demand / off）与打扰等级。
+插件在 **Header** 中静态声明的一类 **Activity** 或 **Alert**。用户按 Channel 配置常驻程度（always / on_demand / more_only / off）与打扰等级。
 _Avoid_: 分类、主题、权限
 
 **打扰等级（Interruption Level）**:

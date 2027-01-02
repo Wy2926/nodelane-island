@@ -489,17 +489,18 @@ impl<M: TextMeasurer> Stage<M> {
                 slider: None,
                 blocked: false,
             };
-            if target.id.dock()
-                && !target.segments.is_empty()
-                && self.arbiter.can_summon_on_demand()
-            {
-                // Idle 正文仍唤出首项，Tab 可直接转到旁边的三点。
-                targets.push(hit.clone());
+            let dock_choices = target.id.dock()
+                && self.arbiter.decision().dock.is_empty()
+                && !self.arbiter.demand_candidates().is_empty();
+            if dock_choices && !target.segments.is_empty() {
+                // 只有「仅在更多」时直接聚焦三点，存在按需项时仍先聚焦 Idle 正文。
+                if self.arbiter.can_summon_on_demand() {
+                    targets.push(hit.clone());
+                }
             } else if !target.has_content() && !target.anchor {
                 // 黑条按原布局顺序占一位；没有常驻或可唤出单元的 Dock 仍按 Idle 排最后。
                 if self.auto_hide(anchor).is_bar()
-                    && (!self.arbiter.decision().members(anchor).is_empty()
-                        || target.id.dock() && self.arbiter.can_summon_on_demand())
+                    && (!self.arbiter.decision().members(anchor).is_empty() || dock_choices)
                 {
                     targets.push(hit);
                 } else {

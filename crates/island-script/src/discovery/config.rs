@@ -669,6 +669,7 @@ fn valid_channel_name(name: &str) -> bool {
 enum Resident {
     Always,
     OnDemand,
+    MoreOnly,
     Off,
 }
 
@@ -677,6 +678,7 @@ impl From<Resident> for Residency {
         match value {
             Resident::Always => Self::Always,
             Resident::OnDemand => Self::OnDemand,
+            Resident::MoreOnly => Self::MoreOnly,
             Resident::Off => Self::Off,
         }
     }

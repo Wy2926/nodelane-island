@@ -300,7 +300,7 @@ record!(Placement, monitor, edge, fx, fy, taskbar);
 record!(DetachedGroup, members, placement);
 record!(Activity, id, channel, presentation, detached);
 variants!(Presentation, Compact, Minimal, Expanded);
-variants!(Residency, Always, OnDemand, Off);
+variants!(Residency, Always, OnDemand, Off, MoreOnly);
 variants!(InterruptionLevel, Peek, Banner, Prominent);
 variants!(
     ChannelPolicy,

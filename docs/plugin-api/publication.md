@@ -33,7 +33,7 @@ act:set { pct = 19 }
 - 读 `act.state` 获取当前状态。`act:set(patch)` 浅合并后重新求值 `view`；`act:finish()` 结束 Activity。
 - 在内容或活跃状态变化时更新。`view` 在插件线程根据状态构建[不可变快照](views/index.md)，不做阻塞操作。
 - `active` 是 Activity 的 `view(state)` 返回表中的可选布尔值，每次省略均为 `false`。宿主不读取 `state` 中的同名字段。类型错误时更新失败，保留原状态、快照和动作。
-- `on_demand` 下，`active = true` 自动参与 Dock 排序，不会自动展开，也不随临时单元归还。转为 `false` 后恢复按需唤出；若用户正展开该项，先保留为临时单元，按[原规则归还](../design/visual-and-motion.md#31-dock-按需唤出与更多)。`always`、`off`、Hidden 和已脱离的位置仍优先。
+- `on_demand` 下，`active = true` 自动参与 Dock 排序，不会自动展开，也不随临时单元归还。转为 `false` 后恢复按需唤出；若用户正展开该项，先保留为临时单元，按[原规则归还](../design/visual-and-motion.md#31-dock-按需唤出与更多)。`more_only` 忽略 `active`，活动只在手动唤出时临时加入 Dock。`always`、`off`、Hidden 和已脱离的位置仍优先。
 - `island.on("presentation", function(id, p) ... end)` 在呈现改变时收到 `compact`、`minimal`、`expanded` 或 `nil`（不可见）。同一批输入中收起又重开，最终呈现未变时，可能收不到中间的 `compact`。该事件不能证明某一版内容已绘制到屏幕。不同胶囊内的 Activity 可同时为 `expanded`，请按 `id` 记录。各胶囊的[更多](../design/visual-and-motion.md#31-dock-按需唤出与更多)中可见的行也会收到 `compact`。热重载接管时新代会收到当前呈现。
 
 ### 展开已有活动
@@ -152,7 +152,7 @@ t = island.transient {
 | --- | --- |
 | `"pointer"`（默认） | 指针所在屏，靠近指针。快捷命令直接展开时取按键位置；胶囊和其他发布取宿主收到首帧时的位置 |
 | `"dock"` | 当前 Dock 的外缘 |
-| 本插件的 Activity 句柄 | 对准该单元。按需和折叠单元先唤出，已脱离的单元保留原屏。来源必须在发布且允许显示；`act:set` 保留锚点，结束或同 ID 重发使旧锚点失效 |
+| 本插件的 Activity 句柄 | 对准该单元。按需和折叠单元先唤出。尚未手动唤出的 `more_only` 活动以 Dock 为锚点，已脱离的单元保留原屏。来源必须在发布且允许显示；`act:set` 保留锚点，结束或同 ID 重发使旧锚点失效 |
 | `"work_area"` | 指针所在屏的工作区居中，采样时机同 `"pointer"` |
 | `{align_x, align_y, pivot_x, pivot_y}` | 同一工作区内定位。至少指定一个具名字段，均为 `0–1` 的比例，`0` 表示左或上，`1` 表示右或下 |
 | `{x, y, w, h}` | 具名整数，虚拟桌面物理像素。左上角可为负，宽高须为正。取相交面积最大的屏，矩形完全离屏时抑制 |
@@ -167,7 +167,7 @@ anchor = { pivot_x = 0 }                 -- 左沿固定在工作区中线，向
 
 宿主固定首发锚点，移动指针或更新内容不会换屏。同时最多显示一个临时岛。胶囊不占展开位；点按或直接展开时，`anchor = act` 使用该 Activity 所在胶囊的展开位，其他锚点使用 Dock 的展开位。其他组的强提醒不会抢占它。
 
-`channel` 采用 Activity 渠道，默认 `default`；`always` 和 `on_demand` 允许显示，`off` 抑制。遵循[打扰限制](../design/visual-and-motion.md#32-临时岛)，默认不激活窗口，不进入键盘导航。临时岛不占常驻单元，不写 Placement，不触发自身的 `presentation`。预览仍按 Activity 返回视图。
+`channel` 采用 Activity 渠道，默认 `default`。`always`、`on_demand` 和 `more_only` 允许显示，`off` 抑制。遵循[打扰限制](../design/visual-and-motion.md#32-临时岛)，默认不激活窗口，不进入键盘导航。临时岛不占常驻单元，不写 Placement，不触发自身的 `presentation`。预览仍按 Activity 返回视图。
 
 ### 展开布局
 

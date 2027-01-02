@@ -194,11 +194,17 @@ impl Panel {
                 .accessibility_label(format!("{name}：复原"))
                 .disabled(locked || !channel.changed),
         );
-        let (field, choices) = match channel.policy {
+        let (field, choices): (_, Vec<_>) = match channel.policy {
             ChannelPolicy::Activity { resident } => (
                 "常驻策略",
-                [("始终", Always), ("按需", OnDemand), ("关闭", Off)]
-                    .map(|(s, v)| (s, v == resident, Resident(v))),
+                [
+                    ("始终", Always),
+                    ("按需", OnDemand),
+                    ("仅在更多", MoreOnly),
+                    ("关闭", Off),
+                ]
+                .map(|(s, v)| (s, v == resident, Resident(v)))
+                .into(),
             ),
             ChannelPolicy::Alert { level, enabled } => {
                 footer = footer.child(switch("允许提醒", enabled, Enabled));
@@ -220,7 +226,8 @@ impl Panel {
                 (
                     "打扰等级",
                     [("轻提醒", Peek), ("横幅", Banner), ("强提醒", Prominent)]
-                        .map(|(s, v)| (s, v == level, Level(v))),
+                        .map(|(s, v)| (s, v == level, Level(v)))
+                        .into(),
                 )
             }
         };

@@ -581,8 +581,10 @@ impl Arbiter {
                 self.dock_order.retain(|id| *id != snapshot.id);
             }
             // 停止活跃时，展开体和临时岛的来源都延迟到交互结束再归还。
-            if a.snapshot.active
+            if resident == Residency::OnDemand
+                && a.snapshot.active
                 && !snapshot.active
+                && !self.on_demand.contains(&snapshot.id)
                 && (matches!(self.decision.expanded(a.anchor()), Some(Owner::Activity(id)) if id == &snapshot.id)
                     || matches!(self.transient.as_ref().map(|t| &t.anchor),
                         Some(TransientAnchor::Activity(id)) if id == &snapshot.id))
@@ -615,6 +617,12 @@ impl Arbiter {
 
     pub(crate) fn demand_candidates(&self) -> &[ActivityId] {
         &self.demand_candidates
+    }
+
+    pub(crate) fn only_in_more(&self, id: &ActivityId) -> bool {
+        self.activities.get(id).is_some_and(|a| {
+            a.resident == Residency::MoreOnly && a.parked.is_none() && !self.on_demand.contains(id)
+        })
     }
 
     pub(crate) fn priority(&self, owner: &Owner) -> u8 {
@@ -931,11 +939,17 @@ impl Arbiter {
         self.hover_banner(inside.then_some(Anchor::Dock), now);
     }
 
+    fn idle_candidate(&self) -> Option<&ActivityId> {
+        self.demand_candidates
+            .iter()
+            .find(|id| self.activities[*id].resident == Residency::OnDemand)
+    }
+
     pub(crate) fn can_summon_on_demand(&self) -> bool {
         self.decision.dock.is_empty()
             && self.decision.expanded(Anchor::Dock).is_none()
             && self.allows_anchor_click(Anchor::Dock)
-            && !self.demand_candidates.is_empty()
+            && self.idle_candidate().is_some()
     }
 
     pub fn click_idle(&mut self, now: Duration) {
@@ -943,7 +957,7 @@ impl Arbiter {
         if self.allows_anchor_click(Anchor::Dock) && self.decision.dock.is_empty() {
             if self.decision.expanded(Anchor::Dock).is_some() {
                 self.close(now);
-            } else if let Some(id) = self.demand_candidates.first().cloned() {
+            } else if let Some(id) = self.idle_candidate().cloned() {
                 self.show_dock_seat(&id, now);
             }
         }
@@ -1120,11 +1134,11 @@ impl Arbiter {
                     .push(Owner::Activity(id.clone()));
                 continue;
             }
-            if a.resident == Residency::OnDemand {
+            if matches!(a.resident, Residency::OnDemand | Residency::MoreOnly) {
                 if hidden {
                     continue;
                 }
-                if !a.snapshot.active {
+                if a.resident == Residency::MoreOnly || !a.snapshot.active {
                     self.demand_candidates.push(id.clone());
                     if !self.on_demand.contains(id) {
                         continue;

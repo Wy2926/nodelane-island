@@ -190,6 +190,7 @@ fn channel_edits(spec: &PluginSpec, id: &str, change: ChannelEdit) -> Result<Vec
     let resident = |value| match value {
         Residency::Always => "always",
         Residency::OnDemand => "on_demand",
+        Residency::MoreOnly => "more_only",
         Residency::Off => "off",
     };
     let level = |value| match value {

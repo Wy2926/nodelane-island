@@ -479,6 +479,23 @@ fn manual(name: &str, priority: u8) -> ActivitySnapshot {
 }
 
 #[test]
+fn a_transient_can_anchor_to_a_more_only_activity_without_summoning_it() {
+    let mut h = Host::new(true);
+    h.input(with_more_only(PluginPolicy::default()));
+    h.upsert(snapshot("source", 1));
+    let mut chip = transient("chip");
+    let source = TransientAnchor::Activity(id("source"));
+    chip.anchor = source.clone();
+    h.input(Input::Command(HostCommand::Transient(chip)));
+    assert_eq!(h.stage.transient(), Some(&id("chip")));
+    assert!(h.stage.arbiter().decision().dock.is_empty());
+    assert_eq!(
+        h.stage.transient_source(&source),
+        h.stage.transient_source(&TransientAnchor::Dock)
+    );
+}
+
+#[test]
 fn a_folded_source_keeps_its_own_seat_next_to_an_expanded_on_demand_activity() {
     let mut h = Host::new(false);
     let work = Rect::new(0., 0., 400., 700.);

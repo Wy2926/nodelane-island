@@ -421,7 +421,7 @@
 ---@class IslandActivityViews: IslandViews
 ---@field compact? IslandActivityCompact
 ---@field prevent_auto_hide? boolean # 0.4.14 起，请求暂停所在胶囊的自动隐藏，仅对可见单元生效。每次求值默认 false，受用户策略限制。
----@field active? boolean # 0.4.2 起，按需渠道中活跃的 Activity 自动参与 Dock 仲裁。每次求值默认 false。
+---@field active? boolean # 0.4.2 起，「按需」渠道在活跃时自动参与 Dock 仲裁。「仅在更多」忽略此值。每次求值默认 false。
 
 ---@class IslandActivitySpec
 ---@field id? string # 默认 main。保留前缀 \0island/transient/。

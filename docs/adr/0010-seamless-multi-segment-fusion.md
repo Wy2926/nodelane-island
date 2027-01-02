@@ -13,7 +13,7 @@
    - [用户宽度设置](../usage.md#调整单个插件的宽度)优先于 Activity 声明，默认跟随插件。策略随插件 ID 存入 `plugins.<id>.compact_width`，同时保存 `mode` 和 `width`，跟随插件时删除该项。由宿主在原始视图上应用覆盖，沿用发布代次和分组 Key，桌面及预览都无需重启插件或更改其 Settings。
    - Dock 和 Detached Blob 共用同一套密度判断。[精简触发长度](../design/preferences.md#布局与导航)默认取胶囊可用主轴长度，用户可按所在屏工作区宽度或高度指定更早的触发点。超出时按 Priority 从低到高逐个收窄为 Minimal，横排悬停时原地舒展，竖排悬停时向内附着横向 Compact。只有仍超出实际可用长度才折叠队尾，通过三点选择。Dock 保持固定，Detached Blob 仍支持滚轮轮换。
    - 侧边 Activity 依次使用 `compact.vertical`、`minimal`、插件图标。专用竖排仍回调 `compact`，两种回退均回调 `minimal`，不引入第四种 Presentation。
-   - 每条胶囊的[更多](../design/visual-and-motion.md#31-dock-按需唤出与更多)竖排本组折叠的 Activity，仅 Dock 补入未显示的按需候选。Dock 的三点常驻末端。面板从入口展开，行轮廓重叠合并为连续外缘，每行由宿主显示插件图标、名称和对应 Activity 的快捷键，整行独立命中。按可用高度与簇容量限制可见行数。浏览不改变单元顺序或 Placement。
+   - 每条胶囊的[更多](../design/visual-and-motion.md#31-dock-按需唤出与更多)竖排本组折叠的 Activity，仅 Dock 补入未显示的「按需」和「仅在更多」活动。Dock 的三点常驻末端。面板从入口展开，行轮廓重叠合并为连续外缘，每行由宿主显示插件图标、名称和对应 Activity 的快捷键，整行独立命中。按可用高度与簇容量限制可见行数。浏览不改变单元顺序或 Placement。
 3. **全桌面任意位置对等融合与撕裂**：
    - **Dock** 与 **Detached Blob** 均可无缝容纳 `1..N` 个单元。每屏底部任务栏每侧只容纳一条胶囊，Dock 优先，其余按停放顺序使用空隙。无法进入时保留侧别，在同侧工作区避让；仅指针落在任务栏内目标胶囊的吸附框时才合体。
    - **撕出单个 Activity**：在 Dock 或含 `≥ 2` 个单元的 Detached Blob 上，**左键按住某单元拖动**（位移 `≥ 4 DIP`）将该 Activity 单独液态撕出（`k = 24 DIP`，`g = 12 DIP` 断桥），原胶囊平滑收缩闭合。

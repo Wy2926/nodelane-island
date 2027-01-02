@@ -263,7 +263,7 @@ Windows 11 用 `Segoe UI Variable Text`（DirectWrite 只登记 Display、Text�
 
 ### 2.6 全桌面液态撕裂与无缝融合（任意胶囊 ↔ 任意胶囊）
 
-**Dock** 与桌面任意位置的 **Detached Blob** 具有对等结构，均可无缝容纳 `1..N` 个单元（[ADR-0010](../adr/0010-seamless-multi-segment-fusion.md)）。`always` Activity 与显示中的 `on_demand` Activity 均可拖出或融合；`peek` 临时单元、`Alert`、展开体以及正在承载展开体的锚点胶囊不可拖动。两 Blob 间净距 `g = 2 · min_p max(d1(p), d2(p))`，`g_target` 为被拖 Blob 与最近非展开静止胶囊（Dock **或任意 Detached Blob**）的 `g`。
+**Dock** 与桌面任意位置的 **Detached Blob** 具有对等结构，均可无缝容纳 `1..N` 个单元（[ADR-0010](../adr/0010-seamless-multi-segment-fusion.md)）。常驻或临时唤出的 Activity 均可拖出或融合。`peek` 临时单元、`Alert`、展开体以及正在承载展开体的锚点胶囊不可拖动。两 Blob 间净距 `g = 2 · min_p max(d1(p), d2(p))`，`g_target` 为被拖 Blob 与最近非展开静止胶囊（Dock **或任意 Detached Blob**）的 `g`。
 
 | 环节 | 规则与数值 | 弹簧 |
 | :--- | :--- | :--- |
@@ -403,14 +403,14 @@ Windows 11 用 `Segoe UI Variable Text`（DirectWrite 只登记 Display、Text�
 
 **按需显示**：未脱离的 `on_demand` Activity 声明 [`active = true`](../plugin-api/publication.md#activity) 时自动加入 Dock，沿用常驻单元的排序与折叠规则，不自动展开。停止活跃时退出 Dock；若用户正展开该项，则转为临时单元，按下述规则归还。Hidden 不自动显示。
 
-**临时唤出**取未脱离且非活跃的 `on_demand` Activity。按 Priority 从高到低，同值时后到者优先，更新不改变顺序。单击 Idle 正文唤出首项，也可直接从更多选择。无候选或 Hidden 时不唤出。
+**临时唤出**的候选包括未脱离的非活跃 `on_demand` Activity 和所有未脱离的 `more_only` Activity。两者一起按 Priority 从高到低排列，同值时后到者优先，更新不改变顺序。单击 Idle 正文只唤出首个 `on_demand` 候选。「仅在更多」活动可从列表或用活动快捷键打开，活跃状态不改变其显示。无候选或 Hidden 时不唤出。
 
-[快捷命令](../plugin-api/commands.md)可直接指定要展开的 Activity。未脱离的按需项先切入 Dock，折叠项在所属胶囊中唤出并展开。展开或切换时不显示焦点环。各组分别等待指针首次移入阅读保护区，之后才按普通移出规则收起；在此之前点击岛外或再按活动快捷键也可收起。Hidden、渠道关闭或本组有强提醒时不展开。
+[快捷命令](../plugin-api/commands.md)可直接指定要展开的 Activity。未脱离的「按需」和「仅在更多」活动先切入 Dock，折叠项在所属胶囊中唤出并展开。展开或切换时不显示焦点环。各组分别等待指针首次移入阅读保护区，之后才按普通移出规则收起；在此之前点击岛外或再按活动快捷键也可收起。Hidden、渠道关闭或本组有强提醒时不展开。
 
 **三点**使用 §1.3 的独立热区，优先于正文。常态 `text.secondary`，悬停提亮至 `text.primary`，按下仅点组缩至 `0.96×`。入口起拖取消点击，位移 `< 4 DIP` 时松手打开更多。
 
 - Dock 的三点常驻横排右端或竖排末端。无候选时保留入口，点击无操作。Detached Blob 仅在有折叠项时显示三点。
-- 各组按本组顺序列出实际折叠项，仅 Dock 补入尚未显示的按需候选，按 `ActivityId` 去重。可见 Compact 和 Minimal、其他组成员、`off`、Alert 及宿主入口都不列入。
+- 各组按本组顺序列出实际折叠项，仅 Dock 补入尚未显示的临时唤出候选，按 `ActivityId` 去重。可见 Compact 和 Minimal、其他组成员、`off`、Alert 及宿主入口都不列入。
 
 **更多面板**从三点向下展开，右缘与所属胶囊右缘对齐。固定宽 `235 DIP`，沿用屏幕与工作区的边距限制。宽度由原混合活动截图中「正在同步文档」行的悬停宽度 `234.87 DIP` 取整得到。靠边时整列平移，必要时收窄。底部和任务栏向上，侧边向内，首行之后沿余量较大的一侧排列。自由停放优先向下，整列放不下时选余量较大的一侧。
 

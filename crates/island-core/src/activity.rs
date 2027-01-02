@@ -26,7 +26,7 @@ pub const PROMINENT_MAX_DURATION: Duration = Duration::from_secs(30);
 pub const DEFAULT_ALERT_TTL: Duration = Duration::from_secs(10);
 /// Remaining stay granted when the pointer leaves a paused `banner`.
 pub const HOVER_RESUME_FLOOR: Duration = Duration::from_millis(450);
-/// Time after the pointer leaves the Dock before a temporary `on_demand` Activity leaves the Dock.
+/// 指针离开 Dock 后，临时唤出的 Activity 保留的时间。
 pub const ON_DEMAND_LEAVE_DELAY: Duration = Duration::from_millis(3000);
 
 /// Name of the implicit Activity Channel of plugins that declare none (`resident = "always"`).
@@ -141,6 +141,8 @@ pub enum Residency {
     Always,
     /// 活跃时自动参与 Dock 仲裁，其余时间可临时唤出。显示期间可拖出。
     OnDemand,
+    /// 未脱离时留在「更多」，仅显式打开时临时进入 Dock。
+    MoreOnly,
     /// Never shown and cannot be dragged out.
     Off,
 }

@@ -16,6 +16,7 @@
 - `on_demand`：插件在每次 [Activity 发布](../plugin-api/publication.md#activity)时声明 `active`（默认 `false`）。活跃项自动参与 Dock 仲裁，不占临时轮换位置，不触发展开。Hidden 时不显示，恢复后按最新快照判断。已脱离的 Activity 保持 Placement。
   - 其余项可由单击 Idle、快捷键或从[更多](../design/visual-and-motion.md#31-dock-按需唤出与更多)打开，作为临时单元进入 Dock。指针离开 Dock `3 s` 后滑出归还。显示期间可以拖出，拖出后成为 Detached Blob 并获得 Placement。
   - 从活跃转为非活跃时，若用户正展开该项，转为临时单元，避免打断操作；否则退出 Dock。活跃状态不改变 Channel 策略。
+- `more_only`（仅在更多）忽略 `active`，单击 Idle 也会跳过该项。从「更多」或用活动快捷键打开后，沿用按需项的临时显示、归还和拖出规则。已脱离的 Activity 保持 Placement。
 - `off`：完全不显示，也不能拖出。
 
 **Alert Channel 的属性：**

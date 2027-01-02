@@ -377,6 +377,24 @@ fn channel_sections() {
 }
 
 #[test]
+#[ignore = "私有桌面核对活动常驻策略"]
+fn activity_residency() {
+    use island_core::activity::{ChannelId, Residency};
+    let channel = ChannelId::new("timer", "live");
+    let (prefs, rx) = window(Target::Channel(channel.clone()));
+    click(&prefs, 604., 433.);
+    keypress(&prefs, "down");
+    keypress(&prefs, "down");
+    shot(&prefs, "activity-residency");
+    keypress(&prefs, "enter");
+    assert!(rx.try_iter().any(|command| matches!(
+        command,
+        Command::Channel(id, ChannelEdit::Resident(Residency::MoreOnly)) if id == channel
+    )));
+    shot(&prefs, "activity-more-only");
+}
+
+#[test]
 #[ignore = "私有桌面实测页面、键盘与后台操作"]
 fn pages() {
     let (prefs, rx) = window(Target::Home);

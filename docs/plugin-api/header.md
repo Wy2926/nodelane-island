@@ -62,7 +62,7 @@ TOML 含 `[[数组表]]` 时，用 `--[=[` 和 `]=]` 包住整个 Header，避�
 
 Channel 名不能全为空白，在同一插件内跨种类唯一。`host` 是保留名。`label` 默认显示 Channel 名，可加 `description`。
 
-- `kind = "activity"` 的 `resident` 取 `always`（默认，常驻）、`on_demand`（[活跃时自动显示](publication.md#activity)，其余时间可用滚轮、空闲胶囊或 Dock 三点唤出）或 `off`（隐藏）。Transient 使用同类渠道，前两档都允许就近显示。
+- `kind = "activity"` 的 `resident` 取 `always`（默认，常驻）、`on_demand`（[活跃时自动显示](publication.md#activity)，其余时间可单击空闲胶囊或从「更多」唤出）、`more_only`（仅在更多，活跃时也需手动打开）或 `off`（隐藏）。插件将 `more_only` 设为默认值时，请声明 `@min_host 0.5.1`，例如在渠道块中写 `level = { kind = "activity", resident = "more_only" }`。Transient 使用同类渠道，只有 `off` 会抑制显示。
 - `kind = "alert"`：`level` 取 `peek`、`banner`（默认）或 `prominent`。`enabled = false` 关闭该渠道。`sound` 指定[提醒声音](#提醒声音)，默认跟随宿主；`loop = true` 开启循环播放。
 
 省略 Channel 或引用未知、保留、种类不符的名称时，Activity 和 Transient 使用 `default`，Alert 使用 `alert`。先取该默认名的同类声明，缺省时分别用 `always`、`banner`，再应用用户覆盖。只有请求的名称被替换时才记录警告。

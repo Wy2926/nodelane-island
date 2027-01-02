@@ -307,6 +307,15 @@ fn manual_policy() -> PluginPolicy {
     policy
 }
 
+fn with_more_only(mut policy: PluginPolicy) -> Input {
+    policy
+        .overrides
+        .entry("default".into())
+        .or_default()
+        .resident = Some(Residency::MoreOnly);
+    Input::Configure("test".into(), policy)
+}
+
 fn with_peek(mut policy: PluginPolicy) -> Input {
     policy.channels.insert(
         "brief".into(),

@@ -84,6 +84,65 @@ fn pinned_more_opens_from_idle_without_summoning_or_rotating_the_dock() {
 }
 
 #[test]
+fn more_only_gives_keyboard_focus_to_the_dots_in_an_empty_dock() {
+    for auto_hide in [false, true] {
+        let mut h = Host::new(true);
+        h.stage.pin_more();
+        h.input(with_more_only(PluginPolicy::default()));
+        h.upsert(snapshot("manual", 1));
+        h.input(Input::AutoHideDock(auto_hide));
+        h.ticks(900);
+        h.input(Input::BeginNavigation);
+        h.input(Input::Key(NavigationKey::Enter));
+        assert!(h.stage.more_open());
+        assert!(h.stage.arbiter().decision().dock.is_empty());
+    }
+}
+
+#[test]
+fn more_only_skips_idle_even_when_active_and_returns_after_explicit_use() {
+    let mut h = Host::new(true);
+    h.stage.pin_more();
+    h.input(with_more_only(policy()));
+    let mut a = snapshot("manual", 100);
+    a.active = true;
+    h.upsert(a.clone());
+    h.ticks(180);
+    h.click(h.center(Anchor::Dock));
+    assert!(h.stage.arbiter().decision().dock.is_empty());
+
+    // 更高优先级的「仅在更多」不抢占 Idle 原有的按需唤出。
+    h.upsert(timer(1));
+    h.ticks(180);
+    h.click(h.center(Anchor::Dock));
+    assert_eq!(
+        h.stage.arbiter().decision().dock,
+        [Owner::Activity(id("T1"))]
+    );
+    h.ticks(180);
+    let row = open(&mut h);
+    assert_eq!(h.anchor("manual"), Anchor::More(None, 0));
+    h.click(row.midpoint());
+    a.active = false;
+    h.upsert(a.clone());
+    assert_eq!(h.stage.presentation(&a.id), Some(Presentation::Expanded));
+    // 切换活跃状态不能重复占用临时单元，其他候选仍可打开。
+    h.input(Input::ToggleMore);
+    assert_eq!(h.anchor("T1"), Anchor::More(None, 0));
+    a.active = true;
+    h.upsert(a.clone());
+    h.input(Input::OutsideDown);
+    h.input(Input::Leave);
+    advance_by(&mut h, ON_DEMAND_LEAVE_DELAY);
+    assert!(h.stage.arbiter().decision().dock.is_empty());
+    h.input(Input::ToggleMore);
+    assert_eq!(h.anchor("manual"), Anchor::More(None, 0));
+    h.input(Input::ToggleMore);
+    h.input(Input::OpenActivity(a.id.clone(), true));
+    assert_eq!(h.stage.presentation(&a.id), Some(Presentation::Expanded));
+}
+
+#[test]
 fn more_rows_fade_and_hit_at_their_own_height() {
     for height in [22., 24., 34.] {
         let mut h = timers(2, false);

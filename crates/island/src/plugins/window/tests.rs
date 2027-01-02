@@ -32,7 +32,7 @@ const PLUGIN: &str = r##"--[[
 count = { type = "number", label = "数量", min = 1, max = 10, default = 1 }
 ==/Settings==
 ==Channels==
-empty = { kind = "activity" }
+empty = { kind = "activity", resident = "more_only" }
 live = { kind = "activity" }
 second = { kind = "activity" }
 notice = { kind = "alert", level = "peek" }
@@ -520,7 +520,7 @@ fn exercise(controls: Arc<tray::Tray>, dir: PathBuf) -> Result<()> {
     )))?;
     window.dispatch(Command::Channel(
         ChannelId::new("probe", "second"),
-        ChannelEdit::Resident(Residency::OnDemand),
+        ChannelEdit::Resident(Residency::MoreOnly),
     ))?;
     services.dispatch(Request::Menu(MenuAction::AutoHideDock(true)))?;
     window.dispatch(Command::AutoHideDelay(AutoHideDelay::from_secs(0).unwrap()))?;
@@ -568,7 +568,7 @@ fn exercise(controls: Arc<tray::Tray>, dir: PathBuf) -> Result<()> {
         let p = &s.plugins[0].policy;
         p.priority == Some(42)
             && p.overrides.get("live").and_then(|o| o.resident) == Some(Residency::OnDemand)
-            && p.overrides.get("second").and_then(|o| o.resident) == Some(Residency::OnDemand)
+            && p.overrides.get("second").and_then(|o| o.resident) == Some(Residency::MoreOnly)
             && p.overrides.get("notice").and_then(|o| o.level) == Some(InterruptionLevel::Prominent)
             && !s.environment.monitors.is_empty()
             && s.environment.monitors[0].primary
@@ -588,7 +588,7 @@ fn exercise(controls: Arc<tray::Tray>, dir: PathBuf) -> Result<()> {
             && *s.environment.hide_policy.maximized_allowlist == ["browser.exe"]
             && *s.environment.hide_policy.fullscreen_allowlist == ["editor.exe"]
     });
-    // 紧凑菜单和偏好窗口连续设置两个按需渠道：从磁盘重新发现也必须同时生效。
+    // 紧凑菜单和偏好窗口连续设置不同常驻策略，重新发现时两项都应生效。
     window.runtime.writers.config.flush()?;
     let saved = island_script::discover(&dir)?;
     assert_eq!(saved.scale.percent(), Some(125));
@@ -663,11 +663,17 @@ fn exercise(controls: Arc<tray::Tray>, dir: PathBuf) -> Result<()> {
     assert!(!reset.auto_hide_dock);
     assert_eq!(reset.auto_hide_delay.seconds(), 0);
     let probe = saved.plugins.iter().find(|p| p.id == "probe").unwrap();
-    for name in ["live", "second"] {
-        assert_eq!(
-            probe.policy.overrides[name].resident,
-            Some(Residency::OnDemand)
-        );
+    assert_eq!(
+        probe.policy.channels["empty"],
+        ChannelPolicy::Activity {
+            resident: Residency::MoreOnly
+        }
+    );
+    for (name, policy) in [
+        ("live", Residency::OnDemand),
+        ("second", Residency::MoreOnly),
+    ] {
+        assert_eq!(probe.policy.overrides[name].resident, Some(policy));
     }
     let cards = until(&mut window, |s| {
         s.previews.get(&notice).is_some_and(Result::is_ok)
@@ -812,7 +818,7 @@ fn exercise(controls: Arc<tray::Tray>, dir: PathBuf) -> Result<()> {
     assert!(plugin["channels"]["live"].get("resident").is_none());
     assert_eq!(
         plugin["channels"]["second"]["resident"].as_str(),
-        Some("on_demand")
+        Some("more_only")
     );
     update_file(&config, |_| Ok(Some("# broken\nbad = ]\n".into())))?;
     let locked = until(&mut window, |s| {
