@@ -36,7 +36,7 @@ pub(crate) enum Message {
     Font(Option<Arc<crate::font::UserFont>>),
     ReserveHotkey(Arc<str>, Hotkey, SyncSender<Result<HotkeyStatus, Error>>),
     FinishHotkeys(Option<Bindings>),
-    RequestNotificationAccess(crate::notification_access::Reply),
+    RequestNotificationAccess(bool, crate::notification_access::Reply),
 }
 
 #[derive(Default)]
@@ -81,10 +81,13 @@ impl InputSender {
     /// 授权属于宿主进程。偏好窗口关闭或重开都不会重复申请或丢失回执。
     pub fn request_notification_access(
         &self,
+        automatic: bool,
         changed: impl Fn(bool) + Send + Sync + 'static,
     ) -> Result<(), Error> {
         let mut state = self.wake.access();
-        if matches!(*state, NotificationAccess::Requesting) {
+        if matches!(*state, NotificationAccess::Requesting)
+            || automatic && !matches!(*state, NotificationAccess::Idle)
+        {
             return Ok(());
         }
         *state = NotificationAccess::Requesting;
@@ -94,7 +97,7 @@ impl InputSender {
             *wake.access() = result;
             changed(denied);
         });
-        self.enqueue(Message::RequestNotificationAccess(reply))
+        self.enqueue(Message::RequestNotificationAccess(automatic, reply))
             .inspect_err(|_| *self.wake.access() = NotificationAccess::Idle)
     }
 

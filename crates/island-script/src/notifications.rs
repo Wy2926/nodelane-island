@@ -3,7 +3,9 @@
 mod tests;
 mod windows;
 
-use crate::{GenerationState, PluginEvent, package::sha256, pump::Apartment};
+use crate::{
+    GenerationState, HostAction, PluginEvent, host::HostActions, package::sha256, pump::Apartment,
+};
 use mlua::{Lua, Table};
 use std::{
     cell::Cell,
@@ -213,6 +215,7 @@ impl Watch {
 
 #[derive(Default)]
 struct Registry {
+    first_read: Option<HostActions>,
     grants: Option<Grants>,
     watches: BTreeMap<Id, Watch>,
     feeds: BTreeMap<String, Feed>,
@@ -301,6 +304,10 @@ impl Registry {
 pub(crate) struct Hub(Mutex<Registry>);
 
 impl Hub {
+    pub fn on_first_read(&self, actions: HostActions) {
+        self.0.lock().expect("通知订阅").first_read = Some(actions);
+    }
+
     // 偏好只展示插件声明的开关，不列出通知中心里动态发现的应用。
     pub fn choices(&self, handle: u64) -> (BTreeMap<String, bool>, Vec<String>) {
         let r = self.0.lock().expect("通知订阅");
@@ -450,11 +457,22 @@ impl Hub {
             r.wake = None;
             return false;
         }
+        // 复用首次读取的权限检查。只有尚未决定时才通知宿主，Lua 仍统一收到 denied。
+        let first_read = r.first_read.take();
+        let access_error = |status| {
+            if status != "unspecified" {
+                return status;
+            }
+            if let Some(request) = first_read.as_ref().and_then(|a| a.get()) {
+                request(HostAction::RequestNotificationAccess);
+            }
+            "denied"
+        };
         let revision = r.revision;
         let mut routes = r.routes();
         let discovery = if let Some(&owner) = routes.get(ALL) {
             drop(r);
-            let result = discover();
+            let result = discover().map_err(access_error);
             r = self.0.lock().expect("通知订阅");
             if let Err("denied") = result {
                 r.invalidate("denied");
@@ -478,7 +496,7 @@ impl Hub {
             let activation = r.watches[owner].activation.clone();
             // WinRT 调用期间不持锁。重配或换代时废弃在途结果，由合并信号再读。
             drop(r);
-            let result = read(source, &activation);
+            let result = read(source, &activation).map_err(access_error);
             r = self.0.lock().expect("通知订阅");
             if let Err("denied") = result {
                 r.invalidate("denied");

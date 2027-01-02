@@ -293,7 +293,7 @@ pub enum McpEdit {
     Grant(String, bool),
 }
 
-/// 最近一次由用户发起的 Windows 通知读取授权，仅在本次宿主运行期间保留。
+/// 最近一次 Windows 通知读取授权的状态，仅在本次宿主运行期间保留。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum NotificationAccess {
     #[default]

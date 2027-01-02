@@ -1,4 +1,4 @@
-//! 仅在用户点击后，由宿主的 STA 窗口线程发起 Windows 通知授权。
+//! 首次按需申请和手动诊断均由宿主的 STA 窗口线程发起。
 use island_core::prefs::window::NotificationAccess;
 use std::sync::Arc;
 use windows::{
@@ -80,7 +80,23 @@ fn complete(summary: String, result: String) -> NotificationAccess {
     }
 }
 
-pub(crate) fn request(reply: Reply) {
+fn begin(automatic: bool, before: Access, reply: &Reply) -> bool {
+    // 队列中等待期间权限可能已变。保持手动诊断可用，也给合并的请求留下回执。
+    if automatic && before != Ok(Status::Unspecified) {
+        let status = describe(before);
+        let hint = format!("Windows 返回 {status}，未自动申请通知权限。");
+        let details = format!("GetAccessStatus = {status}\nRequestAccessAsync = 未调用");
+        reply(complete(hint, details), denied(before));
+        return false;
+    }
+    if denied(before) {
+        // 不等系统对话框关闭就撤回旧内容。再次获准后由后台重建基线。
+        reply(NotificationAccess::Requesting, true);
+    }
+    true
+}
+
+pub(crate) fn request(automatic: bool, reply: Reply) {
     let listener = match UserNotificationListener::Current() {
         Ok(listener) => listener,
         Err(error) => {
@@ -91,9 +107,8 @@ pub(crate) fn request(reply: Reply) {
         }
     };
     let before = listener.GetAccessStatus().map_err(|e| e.code());
-    if denied(before) {
-        // 不等系统对话框关闭就撤回旧内容。再次获准后由后台重建基线。
-        reply(NotificationAccess::Requesting, true);
+    if !begin(automatic, before, &reply) {
+        return;
     }
     let request = listener.RequestAccessAsync();
     let done = move |result: windows::core::Result<Status>| {
@@ -117,6 +132,21 @@ mod tests {
     use windows::Win32::Foundation::E_ACCESSDENIED;
 
     #[test]
+    fn automatic_notification_access_only_prompts_when_undecided() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reply: Reply = Arc::new(move |state, _| tx.send(state).unwrap());
+        for status in [Ok(Status::Allowed), Ok(Status::Denied), Err(E_ACCESSDENIED)] {
+            assert!(!begin(true, status, &reply));
+            assert!(matches!(
+                rx.try_recv(),
+                Ok(NotificationAccess::Complete { .. })
+            ));
+        }
+        assert!(begin(true, Ok(Status::Unspecified), &reply));
+        assert!(begin(false, Ok(Status::Denied), &reply));
+    }
+
+    #[test]
     fn coalesced_requests_can_retry_and_follow_effective_access() {
         let (ui, rx) = mailbox::channel(&Arc::default()).unwrap();
         let allowed = Ok(Status::Allowed);
@@ -132,17 +162,19 @@ mod tests {
             (denied, allowed, "已允许", &[true, false]),
         ] {
             let (tx, events) = std::sync::mpsc::sync_channel(2);
-            ui.request_notification_access(move |lost| tx.try_send(lost).unwrap())
+            let automatic = ui.notification_access() == NotificationAccess::Idle;
+            ui.request_notification_access(automatic, move |lost| tx.try_send(lost).unwrap())
                 .unwrap();
             ui.clone()
-                .request_notification_access(|_| panic!("重复申请"))
+                .request_notification_access(false, |_| panic!("重复申请"))
                 .unwrap();
             assert_eq!(ui.notification_access(), NotificationAccess::Requesting);
             let mut batch = Vec::new();
             rx.batch(&mut batch).unwrap();
-            let [Message::RequestNotificationAccess(reply)] = batch.as_slice() else {
+            let [Message::RequestNotificationAccess(auto, reply)] = batch.as_slice() else {
                 panic!("每轮应当只有一个申请");
             };
+            assert_eq!(*auto, automatic);
             finish(reply, allowed, request, after);
             assert!(events.try_iter().eq(changes.iter().copied()));
             let NotificationAccess::Complete { summary, details } = ui.notification_access() else {
@@ -152,6 +184,10 @@ mod tests {
             assert!(details.contains("GetAccessStatus (before) = Allowed (1)"));
             assert!(details.contains(&format!("RequestAccessAsync = {}", describe(request))));
             assert!(details.ends_with(&format!("GetAccessStatus (after) = {}", describe(after))));
+            let last = ui.notification_access();
+            ui.request_notification_access(true, |_| panic!("已有回执后自动申请"))
+                .unwrap();
+            assert_eq!(ui.notification_access(), last);
         }
     }
 
@@ -166,7 +202,7 @@ mod tests {
             }
             ui.send(island_core::stage::Input::Hidden(true))?;
             let (tx, rx) = mpsc::sync_channel(1);
-            ui.request_notification_access(move |_| {
+            ui.request_notification_access(false, move |_| {
                 let _ = tx.try_send(());
             })?;
             observer = Some(thread::spawn(move || {

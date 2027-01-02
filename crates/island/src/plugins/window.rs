@@ -232,11 +232,7 @@ impl Window {
                 runtime.notification_source(generation, source, enabled)?;
             }
             Command::RequestNotificationAccess => {
-                let routes = runtime.routes.clone();
-                let ui = &self.controls.ui;
-                ui.request_notification_access(move |lost| {
-                    routes.notification_access_changed(lost)
-                })?;
+                runtime.request_notification_access(&self.controls.ui, false)?;
             }
             Command::Priorities(changes) => runtime.priorities(changes)?,
             Command::Return(members) => {

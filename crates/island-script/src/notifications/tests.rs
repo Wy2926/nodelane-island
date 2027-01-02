@@ -547,6 +547,36 @@ fn system_denial_discards_pending_content_across_sources_but_read_errors_are_loc
 }
 
 #[test]
+fn notification_access_is_requested_once_on_the_first_active_read() {
+    for status in [Some("unspecified"), Some("denied"), None] {
+        let router = crate::PluginRouter::default();
+        let (tx, requests) = mpsc::channel();
+        assert!(router.set_host_action_handler(move |action| {
+            assert!(matches!(action, HostAction::RequestNotificationAccess));
+            tx.send(()).unwrap();
+        }));
+        let hub = &router.notifications;
+        let mut r = hub.0.lock().unwrap();
+        r.watches.insert(EXACT, watch("b", Some("App")));
+        drop(r);
+        for round in 0..2 {
+            hub.configure(Some(Grants::new()));
+            assert!(!hub.scan(|_, _| unreachable!()));
+            assert!(hub.take(EXACT).unwrap().sources.is_empty());
+            assert!(requests.try_recv().is_err());
+            hub.0.lock().unwrap().wake = Some(mpsc::sync_channel(1).0);
+            hub.configure(Some([("b".into(), BTreeSet::from(["App".into()]))].into()));
+            hub.scan(|_, _| status.map_or_else(|| Ok(Items::new()), Err));
+            let seen = hub.take(EXACT).unwrap();
+            let expected = if status.is_some() { "denied" } else { "ready" };
+            assert_eq!(seen.sources["App"], expected);
+            let prompt = status == Some("unspecified") && round == 0;
+            assert_eq!(requests.try_iter().count(), usize::from(prompt));
+        }
+    }
+}
+
+#[test]
 fn access_change_discards_inflight_and_pending_content_then_recovers_without_replay() {
     let hub = routed();
     let (tx, wake) = mpsc::sync_channel(1);

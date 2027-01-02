@@ -274,6 +274,7 @@ fn authorized<T>(
     let listener = UserNotificationListener::Current().map_err(|_| "unavailable")?;
     let allowed = || match listener.GetAccessStatus() {
         Ok(UserNotificationListenerAccessStatus::Allowed) => Ok(()),
+        Ok(UserNotificationListenerAccessStatus::Unspecified) => Err("unspecified"),
         Ok(_) => Err("denied"),
         Err(_) => Err("unavailable"),
     };

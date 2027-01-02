@@ -97,7 +97,7 @@ fn run_services(
     stage: impl FnOnce(StageConnection) -> Result<(), island_win::Error>,
 ) -> Result<()> {
     let (ready, input) = mpsc::sync_channel::<(InputSender, mpsc::Receiver<()>)>(1);
-    // 仅接收用户操作和呈现回执；反向 UI 输入队列已满时 Stage 也不等待。
+    // 接收宿主操作和呈现回执；反向 UI 输入队列已满时 Stage 也不等待。
     let (menu, actions) = mpsc::channel();
     // The writer outlives both the UI and its startup thread, including failed connections.
     let mut log = None;
@@ -202,6 +202,16 @@ struct Runtime {
     routes: PluginRouter,
     supervisor: Supervisor,
     writers: preferences::Writers,
+}
+
+impl Runtime {
+    fn request_notification_access(&self, ui: &InputSender, automatic: bool) -> Result<()> {
+        let routes = self.routes.clone();
+        ui.request_notification_access(automatic, move |lost| {
+            routes.notification_access_changed(lost)
+        })?;
+        Ok(())
+    }
 }
 
 const WELCOME_MARKER: &str = ".island-welcome";
@@ -364,6 +374,14 @@ impl<'a> Services<'a> {
             }
             Request::HostAction(action) => {
                 let target = match action {
+                    HostAction::RequestNotificationAccess => {
+                        if let Ok(Some(_)) = &self.tray
+                            && let Ok(runtime) = &self.runtime
+                        {
+                            runtime.request_notification_access(&self.controls.ui, true)?;
+                        }
+                        return Ok(());
+                    }
                     HostAction::Settings(id) => Target::Settings(id),
                     HostAction::Alert(id) => match &*id {
                         update::ACTION => Target::About,

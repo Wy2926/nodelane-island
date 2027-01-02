@@ -808,8 +808,8 @@ impl App {
                         keys.release_reservation();
                     }
                 }
-                Message::RequestNotificationAccess(reply) => {
-                    crate::notification_access::request(reply)
+                Message::RequestNotificationAccess(automatic, reply) => {
+                    crate::notification_access::request(automatic, reply)
                 }
                 Message::Input(Input::BeginNavigation) => self.begin_navigation(now)?,
                 Message::Input(input @ (Input::Theme(_) | Input::ThemeEnvironment(_))) => {

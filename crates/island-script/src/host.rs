@@ -433,6 +433,7 @@ impl PluginHost {
 pub enum HostAction {
     Alert(Arc<str>),
     Settings(Arc<str>),
+    RequestNotificationAccess,
 }
 
 pub(crate) type HostActions = Arc<OnceLock<Box<dyn Fn(HostAction) + Send + Sync>>>;
@@ -465,12 +466,17 @@ impl PluginRouter {
         self.notify_diagnostics();
     }
 
-    /// 供所有路由副本共用；在 Island UI 或插件线程调用，只能投递打开请求。
+    /// 供所有路由副本共用，可从不同线程调用，只能投递请求。
     pub fn set_host_action_handler(
         &self,
         handler: impl Fn(HostAction) + Send + Sync + 'static,
     ) -> bool {
-        self.host_action_handler.set(Box::new(handler)).is_ok()
+        if self.host_action_handler.set(Box::new(handler)).is_err() {
+            return false;
+        }
+        self.notifications
+            .on_first_read(self.host_action_handler.clone());
+        true
     }
 
     pub(crate) fn presentations(
